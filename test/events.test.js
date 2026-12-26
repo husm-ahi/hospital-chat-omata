@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addChannel, addUser, expectError, loginAdmin, PASSWORD, startApp, waitFor } from './helpers.js';
+import {
+  addChannel, addUser, closesSoon, expectError, loginAdmin, PASSWORD, startApp, waitFor,
+} from './helpers.js';
 import { openEvents } from './sse.js';
 
 const HOUR = 60 * 60_000;
@@ -56,10 +58,10 @@ test('AT-31 ログアウトとパスワード変更で、該当する接続だ�
   const [a, b, c] = [await openEvents(t, hanako), await openEvents(t, other), await openEvents(t, third)];
 
   await other.post('/api/logout');
-  await b.closed;
+  await closesSoon(b);
   assert.equal(app.events.size, 2);
   await hanako.post('/api/me/password', { currentPassword: PASSWORD, newPassword: 'brand-new-pass' });
-  await c.closed;
+  await closesSoon(c);
   assert.equal(app.events.size, 1);
   a.abort();
   await waitFor(() => app.events.size === 0);
@@ -92,6 +94,6 @@ test('AT-31 生存確認でセッションを延長し、無効になってい�
 
   app.advance(13 * HOUR);
   app.events.ping();
-  await stream.closed;
+  await closesSoon(stream);
   assert.equal(app.events.size, 0);
 });

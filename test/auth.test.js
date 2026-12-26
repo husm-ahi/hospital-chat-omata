@@ -49,8 +49,9 @@ test('AT-02 登録の入力値の境界と、使用中のID', async (t) => {
     await ng({ displayName: '   ' });
     await ok({ displayName: 'あ' });
     await ok({ displayName: '😀'.repeat(50) });
+    await ok({ displayName: '👨‍👩‍👧' }); // 幅のない文字でつないだ絵文字は使える
     await ng({ displayName: '😀'.repeat(51) });
-    for (const displayName of ['a\nb', 'a\u202Eb', '\0', '\uD800', 1, null, undefined]) await ng({ displayName });
+    for (const displayName of ['a\nb', 'a\u202Eb', '\0', '\uD800', '\u200B', ' \u2060\u200D ', '\u3164', '\u2800', 1, null, undefined]) await ng({ displayName });
   });
   await t.test('AT-02 パスワード', async () => {
     await ng({ password: '1234567' });

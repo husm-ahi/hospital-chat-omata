@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  addChannel, addUser, apply, count, expectError, loginAdmin, newKey, PASSWORD, startApp,
+  addChannel, addUser, apply, closesSoon, count, expectError, loginAdmin, newKey, PASSWORD, startApp,
 } from './helpers.js';
 import { openEvents } from './sse.js';
 
@@ -151,7 +151,7 @@ test('AT-15 停止すると即座に使えなくなり、再開で戻る', async
   const res = await admin.post(`/api/admin/users/${user.id}/disable`);
   assert.equal(res.body.user.status, 'disabled');
   expectError(await user.get('/api/me'), 401, 'unauthorized');
-  await events.closed;
+  await closesSoon(events);
 
   expectError(await admin.post('/api/channels', { memberIds: [user.id] }), 400, 'invalid_member');
   expectError(await admin.post(`/api/channels/${channel.id}/members`, { userIds: [user.id] }), 400, 'invalid_member');

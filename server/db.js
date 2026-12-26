@@ -77,6 +77,14 @@ export function openDb(file) {
     return statement;
   };
 
+  // 容量不足などでは、SQLiteが先に自分で取り消していて「取り消す対象がない」と
+  // 失敗することがある。元のエラーを伝えるほうが大事なので、ここでの失敗は無視する。
+  const rollback = () => {
+    try {
+      raw.exec('ROLLBACK');
+    } catch { /* 取り消し済み */ }
+  };
+
   const db = {
     get: (sql, ...args) => prepare(sql).get(...args),
     all: (sql, ...args) => prepare(sql).all(...args),
@@ -91,7 +99,7 @@ export function openDb(file) {
         raw.exec('COMMIT');
         return result;
       } catch (err) {
-        if (raw.isTransaction) raw.exec('ROLLBACK');
+        rollback();
         throw err;
       }
     },

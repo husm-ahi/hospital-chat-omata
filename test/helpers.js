@@ -135,6 +135,14 @@ export async function addChannel(client, members, name) {
 export const count = (app, table) => app.db.get(`SELECT count(*) AS n FROM ${table}`).n;
 export const filesIn = (app, name) => fs.readdirSync(path.join(app.dir, name));
 
+// SSEが「すぐに」切れたことを確かめる。25秒ごとの生存確認で切れたのでは遅い。
+export async function closesSoon(stream) {
+  const timeout = new Promise((_, reject) => {
+    setTimeout(() => reject(new Error('1秒たっても接続が切れない')), 1000).unref();
+  });
+  await Promise.race([stream.closed, timeout]);
+}
+
 // 条件が満たされるまで短く待つ(サーバ側の後始末が終わるのを待つため)
 export async function waitFor(check, message = '時間内に条件が満たされなかった') {
   for (let i = 0; i < 200; i++) {

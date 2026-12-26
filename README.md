@@ -16,7 +16,7 @@ DockerとDocker Compose(`docker compose` が使えるもの)だけです。初�
 docker compose up -d --build
 ```
 
-設定ファイルがなくても、このまま起動します。
+設定ファイルがなくても、このまま起動します。開けないときや、`docker compose ps` の状態が `Restarting` のときは、`docker compose logs app` で理由を確かめてください(`ADMIN_PASSWORD` が短すぎるなど、設定の誤りもここに出ます)。
 
 ### 初期管理者のパスワード
 
@@ -131,7 +131,7 @@ APIの自動テストは、追加のパッケージなしで動きます。
 npm test
 ```
 
-画面のテストは、jsdom(模擬ブラウザ)を入れてから動かします。アプリ本体の依存には加わりません。
+画面のテストは、jsdom(模擬ブラウザ)を入れてから動かします。jsdomの都合で、こちらだけNode.js 22.22.2以降が必要です。アプリ本体の依存には加わりません。
 
 ```sh
 npm install --no-save --no-package-lock jsdom@31.3.0

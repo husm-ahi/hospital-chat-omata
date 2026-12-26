@@ -6,6 +6,9 @@ const CLIENT_KEY_RE = /^[A-Za-z0-9-]{8,64}$/;
 export const BIDI_RE = /[\u202A-\u202E\u2066-\u2069\u200E\u200F]/gu;
 export const CONTROL_RE = /\p{Cc}/gu;
 
+// 空に見える名前を防ぐ: 空白と、幅のない文字など表示されない文字を除いて何か残ること
+const VISIBLE_RE = /[^\s\u2800\p{Default_Ignorable_Code_Point}]/u;
+
 const has = (re, text) => text.search(re) !== -1;
 
 export const invalid = (message) => new HttpError(400, 'invalid_input', message);
@@ -47,7 +50,7 @@ function parseName(value, label, min) {
   const name = requireString(value, label).trim();
   const n = countChars(name);
   if (n < min || n > 50) throw invalid(`${label}は${min}〜50文字にしてください。`);
-  if (has(CONTROL_RE, name) || has(BIDI_RE, name)) {
+  if (has(CONTROL_RE, name) || has(BIDI_RE, name) || (name !== '' && !has(VISIBLE_RE, name))) {
     throw invalid(`${label}に使えない文字が含まれています。`);
   }
   return name;

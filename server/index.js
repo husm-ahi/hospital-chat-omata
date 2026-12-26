@@ -1,4 +1,3 @@
-import { createApp } from './app.js';
 import { ConfigError, loadConfig } from './config.js';
 
 const STARTUP_ERRORS = {
@@ -14,6 +13,8 @@ function fail(err) {
 
 try {
   const config = loadConfig(process.env);
+  // 設定の誤りだけを1行で出せるよう、SQLiteの警告が出る読み込みは設定の確認の後にする
+  const { createApp } = await import('./app.js');
   const app = await createApp(config);
   app.server.on('error', fail);
   app.server.listen(config.port, '0.0.0.0', () => {

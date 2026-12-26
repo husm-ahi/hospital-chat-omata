@@ -11,14 +11,22 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # package.jsonのenginesに書いた最古の版と、22系の最新
+        node: ['22.13.0', '22']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: ${{ matrix.node }}
       - run: npm test
-      - run: npm install --no-save --no-package-lock jsdom@31.3.0
-      - run: npm run test:ui
+      # jsdomはNode 22.22.2以降でしか動かない
+      - if: matrix.node == '22'
+        run: |
+          npm install --no-save --no-package-lock jsdom@31.3.0
+          npm run test:ui
 
   docker:
     runs-on: ubuntu-latest
