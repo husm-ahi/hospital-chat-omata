@@ -96,6 +96,7 @@ jobs:
           test "$(podman info -f '{{.Host.Security.Rootless}}')" = true
           cat > "$RUNNER_TEMP/lib.sh" <<'EOF'
           set -euo pipefail
+          # podman 5以降では、localhostがIPv6(::1)でつながり、IPv4だけで待つアプリに届かないことがある
           # written <始まりの文字> [ファイル]: その文字で始まる最初の行を実行する
           written() {
             local command
@@ -104,12 +105,12 @@ jobs:
             eval "$command"
           }
           ready() {
-            for _ in $(seq 60); do curl -fsS "http://localhost:$1/healthz" 2>/dev/null && return; sleep 1; done
+            for _ in $(seq 60); do curl -fsS "http://127.0.0.1:$1/healthz" 2>/dev/null && return; sleep 1; done
             return 1
           }
           login() {
             curl -sS -o /dev/null -w '%{http_code}' -H 'X-Requested-With: innai-chat' -H 'Content-Type: application/json' \
-              --data "{\"loginId\":\"$2\",\"password\":\"$3\"}" "http://localhost:$1/api/login"
+              --data "{\"loginId\":\"$2\",\"password\":\"$3\"}" "http://127.0.0.1:$1/api/login"
           }
           EOF
       - name: 起動、ログイン、停止、作り直し
