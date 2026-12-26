@@ -413,6 +413,23 @@ test('UT-16 「ここから未読」が正しい場所に1つだけ出る', asyn
   assert.equal(await open('ちょうど50件', async (room) => { await send(s.user, room, ...Array.from({ length: 50 }, (_, i) => `m${i}`)); }), 'm0');
   assert.equal(browser.document.querySelector('.messages').firstElementChild.className, 'day'); // 日付が先
   assert.equal(await open('51件', async (room) => { await send(s.user, room, ...Array.from({ length: 51 }, (_, i) => `m${i}`)); }), null);
+
+  // 履歴と未読件数を取る間に1件届き、件数だけが新しいとき
+  const original = browser.window.fetch;
+  assert.equal(await open('行き違い', async (room) => {
+    await send(s.user, room, '読んだ');
+    await s.admin.post(`/api/channels/${room.id}/read`, { messageId: 999_999 });
+    await send(s.user, room, '未読1', '未読2');
+    browser.window.fetch = async (url, init) => {
+      if (url !== `/api/channels/${room.id}`) return original(url, init);
+      browser.window.fetch = original;
+      await pause();
+      await send(s.user, room, '行き違いの投稿');
+      return original(url, init);
+    };
+  }), null);
+  await browser.see('行き違いの投稿');
+  assert.equal(browser.all('.fresh').length, 0);
 });
 
 test('UT-17 確認の板: 実行を選んだときだけ1回呼び、焦点が正しく動く', async (t) => {
@@ -513,6 +530,12 @@ test('UT-18 画像の板: 開いて閉じても会話のまま。読み込みに
   const hash = window.location.hash;
   const thumbnail = await browser.until(() => document.querySelector('button.image'), '画像');
   assert.equal(thumbnail.getAttribute('aria-label'), '写真.pngを大きく見る');
+  let backs = 0;
+  const back = window.history.back.bind(window.history);
+  window.history.back = () => {
+    backs++;
+    back();
+  };
 
   for (const close of [
     () => viewer().querySelector('[aria-label=閉じる]').click(),
@@ -530,6 +553,8 @@ test('UT-18 画像の板: 開いて閉じても会話のまま。読み込みに
     close();
     await browser.until(() => !viewer(), '板が閉じた状態');
     await pause(20);
+    assert.equal(backs, 1); // 続けて押しても、履歴を2つ戻らない
+    backs = 0;
     assert.equal(window.location.hash, hash);
     assert.ok(thumbnail.isConnected); // 会話を作り直していない
     assert.equal(document.activeElement, thumbnail);
@@ -540,6 +565,7 @@ test('UT-18 画像の板: 開いて閉じても会話のまま。読み込みに
   await browser.heading('チャンネル');
   assert.equal(viewer(), null);
   await pause(20);
+  assert.equal(backs, 0);
   assert.equal(window.location.hash, '#/channels'); // 切り替えで消すときは履歴を戻らない
 
   await s.openChannel();
