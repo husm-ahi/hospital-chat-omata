@@ -58,25 +58,50 @@ export function stackItems(window, height = 80) {
   };
 }
 
-// 会話の高さを、投稿1件50pxとして計算する。scrollToの滑らかな移動は、finish()を呼ぶまで着かない。
+// 会話の配置を計算する。履歴の見える高さは400px、投稿は1件50px(「長い」で始まる投稿は900px)、
+// ほかの行は30px、「以前のメッセージを読む」の場所が100px。
+// scrollToの滑らかな移動は記録だけして動かさない。
 export function measureLog(window) {
   const log = window.document.querySelector('.log');
-  const state = { log, smooth: [], top: 0 };
+  const state = { log, smooth: [], top: 0, viewHeight: 400 };
+  const heightOf = (element) => {
+    if (!element.classList.contains('message')) return 30;
+    return element.querySelector('.bubble').textContent.startsWith('長い') ? 900 : 50;
+  };
+  const rows = () => [...log.querySelector('.messages').children];
+  const total = (elements) => elements.reduce((sum, element) => sum + heightOf(element), 100);
   Object.defineProperties(log, {
-    clientHeight: { configurable: true, get: () => 400 },
-    scrollHeight: { configurable: true, get: () => 200 + log.querySelectorAll('.message').length * 50 },
-    scrollTop: {
-      configurable: true,
-      get: () => state.top,
-      set: (value) => { state.scroll(value); },
-    },
+    clientHeight: { configurable: true, get: () => state.viewHeight },
+    scrollHeight: { configurable: true, get: () => total(rows()) },
+    scrollTop: { configurable: true, get: () => state.top, set: (value) => state.scroll(value) },
   });
-  const bottom = () => Math.max(0, log.scrollHeight - 400);
+  window.Element.prototype.getBoundingClientRect = function rect() {
+    if (this === log) return { left: 0, top: 0, bottom: state.viewHeight };
+    const all = rows();
+    const at = all.indexOf(this);
+    return { left: 0, top: at < 0 ? 0 : total(all.slice(0, at)) - state.top };
+  };
+  state.bottom = () => Math.max(0, log.scrollHeight - state.viewHeight);
   state.scroll = (value) => {
-    state.top = Math.min(Math.max(0, value), bottom());
+    const next = Math.min(Math.max(0, value), state.bottom());
+    if (next === state.top) return;
+    state.top = next;
     log.dispatchEvent(new window.Event('scroll'));
   };
-  state.bottom = bottom;
   log.scrollTo = (options) => state.smooth.push(options);
+  state.touch = (type, touches = 0) => log.dispatchEvent(Object.assign(new window.Event(type), { touches: Array(touches) }));
   return state;
+}
+
+// 会話の画面を開く前に仕掛けておき、部品ができた瞬間から配置を計算する
+export function measureOnOpen(window) {
+  const holder = { state: null };
+  const { replaceChildren } = window.Element.prototype;
+  window.Element.prototype.replaceChildren = function patched(...nodes) {
+    replaceChildren.apply(this, nodes);
+    if (this.classList?.contains('log') && this.querySelector('.messages') && holder.state?.log !== this) {
+      holder.state = measureLog(window);
+    }
+  };
+  return holder;
 }

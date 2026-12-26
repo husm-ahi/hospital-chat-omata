@@ -11,6 +11,11 @@
   const SAME_WITHIN = 5 * 60_000; // これより短い間隔の同じ人の投稿は、ひと続きに見せる
   const LIVELY_MAX = 3; // 一度に届いたのがこの件数までなら、動きを付ける
   const GLIDE_TIME = 650; // 滑らかなスクロールが終わったとみなすまでの時間
+  const SETTLE_TIME = 150; // 指を離した後、勢いで流れるのが終わったとみなすまでの時間
+  const UNREAD_PAGES = 20; // 「未読N件へ」で、一度にさかのぼる回数の上限
+  const CLICK_WAIT = 350; // 指を離してから、遅れて届くclickを待つ時間
+  const HOLD_MAX = 3000; // 一覧の並びを保留する時間の上限
+  const SEEK_STEP = 5; // 音声の位置を、矢印で動かす秒数
 
   const root = document.getElementById('app');
   const overlay = document.getElementById('overlay');
@@ -208,19 +213,27 @@
     document.title = title === '院内チャット' ? title : `${title} - 院内チャット`;
   }
 
+  const offlineBanner = () => document.getElementById('offline');
+
   function setOffline(offline) {
-    const element = document.getElementById('offline');
-    if (element) element.hidden = !offline;
+    const banner = offlineBanner();
+    if (!banner) return;
+    const recovered = !banner.hidden && !offline;
+    banner.hidden = !offline;
+    if (recovered) retryImages();
   }
 
   // 最初の読み込み。失敗したら理由と再試行のボタンを出す。
+  // 画面の中身を置き換えるので、「前と同じなら描かない」ための記憶をctx.forgetで消す。
   async function load(ctx, container, run) {
+    ctx.forget?.();
     container.replaceChildren(h('div', { class: 'loading', role: 'status' },
       h('i', { 'aria-hidden': 'true' }), '読み込み中…'));
     try {
       await run();
     } catch (err) {
       if (!ctx.alive) return;
+      ctx.forget?.();
       container.replaceChildren(h('div', { class: 'empty' },
         h('p', { class: 'error', role: 'alert' }, err.message),
         h('p', { class: 'center' },
@@ -297,21 +310,27 @@
     root.setAttribute('inert', '');
     overlay.replaceChildren(board);
     focusOn.focus();
-    board.addEventListener('keydown', (event) => {
+    // 板の文字を押して焦点が外れた後でも効くよう、板の外で受け取る
+    const onKeydown = (event) => {
       if (event.key === 'Escape') {
         event.preventDefault();
         onEscape();
       } else if (event.key === 'Tab') {
         const stops = [...board.querySelectorAll('button, a')];
-        const [edge, wrapped] = event.shiftKey ? [stops[0], stops.at(-1)] : [stops.at(-1), stops[0]];
-        if (document.activeElement !== edge) return;
+        const at = stops.indexOf(document.activeElement);
+        const next = at < 0 ? stops[0]
+          : event.shiftKey && at === 0 ? stops.at(-1)
+            : !event.shiftKey && at === stops.length - 1 ? stops[0] : null;
+        if (!next) return;
         event.preventDefault();
-        wrapped.focus();
+        next.focus();
       }
-    });
+    };
+    document.addEventListener('keydown', onKeydown);
     const close = () => {
       if (closeBoard !== close) return;
       closeBoard = null;
+      document.removeEventListener('keydown', onKeydown);
       overlay.replaceChildren();
       root.removeAttribute('inert');
       (trigger.isConnected ? trigger : root.querySelector('h1'))?.focus({ preventScroll: true });
@@ -457,6 +476,12 @@
     if (me && !isHidden()) view?.refresh?.();
   }
 
+  function onOnline() {
+    // 通信切れの帯が出ていれば、取り直しが成功して帯が消えるときに読み直す
+    if (offlineBanner()?.hidden) retryImages();
+    refreshView();
+  }
+
   function onVisibilityChange() {
     if (isHidden()) wasHidden = true;
     else refreshView();
@@ -507,6 +532,7 @@
   function show(build, ...args) {
     closeBoard?.();
     stopAudio();
+    failedImages.clear();
     if (view) {
       view.alive = false;
       view.onDestroy?.();
@@ -597,6 +623,7 @@
       h('a', { class: 'button primary', href: '#/new' }, icon('plus'), '新しいチャンネル')));
 
     let shown = '';
+    ctx.forget = () => { shown = ''; };
     function render({ channels, lively }) {
       const key = JSON.stringify([channels, dayOf(Date.now())]);
       if (key === shown) return; // 変化がなければ何も起こさない
@@ -629,28 +656,47 @@
 
     // 指が触れている間は並びを変えない。押す直前に入れ替わって、違う部屋を開かないようにする。
     let latest = null; // まだ反映していない最新の内容
-    let touching = false;
+    let held = false;
     let releaseTimer = null;
+    let releaseAt = Infinity;
     function flush() {
-      if (!ctx.alive || touching || !latest) return;
+      if (!ctx.alive || held || !latest) return;
       const next = latest;
       latest = null;
       render(next);
     }
     function release() {
       clearTimeout(releaseTimer);
-      releaseTimer = setTimeout(() => { // 離した直後のclickを先に処理させる
-        touching = false;
-        flush();
-      }, 0);
+      releaseAt = Infinity;
+      held = false;
+      flush();
     }
-    rooms.addEventListener('pointerdown', () => {
+    // 保留を解く予定を入れる。先に入っている予定のほうが早ければ、そちらに任せる。
+    function releaseIn(delay) {
+      const at = performance.now() + delay;
+      if (!held || at >= releaseAt) return;
       clearTimeout(releaseTimer);
-      touching = true;
+      releaseAt = at;
+      releaseTimer = setTimeout(release, delay);
+    }
+    const onPointerUp = () => releaseIn(CLICK_WAIT);
+    const onHide = () => { if (isHidden()) release(); };
+    rooms.addEventListener('pointerdown', (event) => {
+      if (!event.isPrimary || event.button !== 0) return;
+      held = true;
+      releaseAt = Infinity;
+      releaseIn(HOLD_MAX); // 離したことが伝わらない端末のため
     });
-    for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, release);
+    rooms.addEventListener('click', () => releaseIn(0)); // このclickの処理が終わってから
+    rooms.addEventListener('contextmenu', release);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', release);
+    document.addEventListener('visibilitychange', onHide);
     ctx.onDestroy = () => {
-      for (const type of ['pointerup', 'pointercancel']) window.removeEventListener(type, release);
+      clearTimeout(releaseTimer);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', release);
+      document.removeEventListener('visibilitychange', onHide);
     };
 
     const update = () => fetchThen(() => get('/api/channels'), ({ channels }, lively) => {
@@ -818,6 +864,15 @@
     const members = h('ul', { class: 'on-line' });
     const rows = new Map(); // 参加者のid → 行
     const inviteArea = h('div');
+    const inviteHeading = h('h2', { class: 'invite-heading', tabindex: '-1' }, '招待');
+    // 参加者が多くても、招待にすぐ届くようにする。検索欄に移すとキーボードが一覧を隠すので、見出しに移す。
+    const toInvite = h('button', {
+      type: 'button',
+      onClick: () => {
+        inviteHeading.scrollIntoView?.({ block: 'start', behavior: calm() ? 'auto' : 'smooth' });
+        inviteHeading.focus({ preventScroll: true });
+      },
+    }, icon('plus'), '人を招待する');
     const people = picker('招待する人', 'この部屋', '');
     screen('メンバー', { back: `#/channels/${channelId}`, kind: `room ${lineOf(channelId)}` }, area);
 
@@ -834,6 +889,7 @@
     });
 
     let shown = '';
+    ctx.forget = () => { shown = ''; };
     const update = async () => {
       const [{ channel }, { users }] = await Promise.all([get(`/api/channels/${channelId}`), get('/api/users')]);
       const key = JSON.stringify([channel.title, channel.members, users]);
@@ -850,14 +906,15 @@
       members.replaceChildren(...rows.values());
       const candidates = users.filter((user) => !rows.has(user.id));
       people.setUsers(candidates);
+      toInvite.hidden = candidates.length === 0;
       const content = candidates.length ? inviteForm : h('p', { class: 'empty' }, '招待できる人はいません。');
       if (inviteArea.firstChild !== content) inviteArea.replaceChildren(content);
     };
     load(ctx, area, async () => {
       await update();
       if (!ctx.alive) return;
-      area.replaceChildren(note, title, heading, members,
-        h('h2', {}, '招待'),
+      area.replaceChildren(note, title, toInvite, heading, members,
+        inviteHeading,
         h('p', { class: 'hint' }, '招待した人は、これまでの履歴とファイルも見られます'),
         inviteArea);
       ctx.refresh = backgroundRefresh(ctx, update);
@@ -1028,23 +1085,26 @@
 
   function channelView(ctx, channelId) {
     const known = new Set(); // 表示済みのメッセージid
-    let oldest = null; // 表示中で一番古い { message, item, separator, fresh }
-    let newest = null; // 表示中で一番新しいメッセージ
+    const entries = []; // 表示中の投稿。古い順の { message, item, separator, fresh }
+    const newestId = () => entries.at(-1).message.id;
     let readId = 0; // 既読として送ったid
 
-    const older = h('button', { type: 'button', class: 'older', onClick: loadOlder }, '以前のメッセージを読む');
+    const older = h('button', { type: 'button', class: 'older', onClick: () => loadOlder() }, '以前のメッセージを読む');
     const olderError = h('p', { class: 'error', role: 'alert' });
     const items = h('div', { class: 'messages' });
     const log = h('div', { class: 'log', role: 'log', 'aria-label': 'メッセージの履歴', tabindex: '0', onScroll });
     const jump = h('button', { type: 'button', class: 'jump primary', hidden: true, onClick: () => toBottom(true) },
       icon('down'), '新しいメッセージ');
-    const memberCount = h('span');
-    const membersLink = h('a', { class: 'people', href: `#/channels/${channelId}/members`, 'aria-label': 'メンバー' },
-      icon('people'), memberCount);
+    const unreadLabel = h('span');
+    const unreadJump = h('button', { type: 'button', class: 'to-unread', hidden: true, onClick: goToUnread },
+      icon('send'), unreadLabel);
+    const membersLabel = h('span', {}, 'メンバー');
     const input = composer(channelId);
-    const heading = screen('チャンネル',
-      { back: '#/channels', actions: [membersLink], kind: `fixed room ${lineOf(channelId)}` },
-      h('div', { class: 'log-area' }, log, jump), input.element);
+    const heading = screen('チャンネル', {
+      back: '#/channels',
+      actions: [h('a', { class: 'stacked', href: `#/channels/${channelId}/members` }, icon('people'), membersLabel)],
+      kind: `fixed room ${lineOf(channelId)}`,
+    }, h('div', { class: 'log-area' }, unreadJump, log, jump), input.element);
     input.fitHeight();
 
     const url = `/api/channels/${channelId}`;
@@ -1057,56 +1117,147 @@
         heading.textContent = channel.title;
         setDocumentTitle(channel.title);
       }
-      const count = String(channel.members.length);
-      if (memberCount.textContent !== count) {
-        memberCount.textContent = count;
-        membersLink.setAttribute('aria-label', `メンバー ${count}`);
-      }
+      const label = `メンバー ${channel.members.length}`;
+      if (membersLabel.textContent !== label) membersLabel.textContent = label;
       return channel;
     }
 
-    // ---- 位置と既読
+    // ---- 位置
+    //
+    // 一番下を見ている人は新着を追いかけ、読んでいる人は動かさない。
+    // 利用者が会話を操作している間は、何が届いても位置を動かさず、終わってから判定する。
 
     const atBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight <= NEAR_BOTTOM;
-    let following = true; // 一番下を見ている
-    let glideTimer = null; // 一番下へ滑らかに動いている間だけ入る
+    let following = true; // 一番下を追いかけている
+    let glide = null; // 滑らかに動いている間だけ { up, timer }。upは「未読N件へ」で上へ動いているとき
 
-    function onScroll() {
-      if (glideTimer === null) following = atBottom();
-      if (following) jump.hidden = true;
-      markRead();
-    }
-    function toBottom(smooth = false) {
+    let operating = false; // 触れている、勢いで流れている、ホイールやキーで動かしている
+    let touching = false; // 指が触れている
+    let settleTimer = null;
+    let nearBottom = true; // 操作中、最後に利用者が動かした位置が一番下の近くか
+    let needsAlign = false; // 操作中に大きさが変わるなどして、終わったら位置を合わせ直す
+    let arrived = []; // 操作中に届いた投稿
+
+    function scrollLog(top, smooth, { up = false } = {}) {
       endGlide();
-      following = true;
-      if (document.activeElement === jump) log.focus({ preventScroll: true });
-      jump.hidden = true;
       if (smooth && !calm() && typeof log.scrollTo === 'function') {
-        // 終わりを知らせない端末があるので、時間がたったら位置を合わせ直す
-        glideTimer = setTimeout(() => toBottom(), GLIDE_TIME);
-        log.scrollTo({ top: log.scrollHeight, behavior: 'smooth' });
+        // 終わりを知らせない端末があるので、時間で終わったとみなす
+        glide = { up, timer: setTimeout(finishGlide, GLIDE_TIME) };
+        log.scrollTo({ top, behavior: 'smooth' });
       } else {
-        log.scrollTop = log.scrollHeight;
+        log.scrollTop = top;
       }
-      markRead();
     }
     function endGlide() {
-      clearTimeout(glideTimer);
-      glideTimer = null;
+      clearTimeout(glide?.timer);
+      glide = null;
     }
-    // 滑らかに動いている途中で利用者が触れたら、追いかけるのをやめて今の位置で判定し直す
-    function takeOver() {
-      if (glideTimer === null) return;
+    function finishGlide() {
+      const { up } = glide;
       endGlide();
-      log.scrollTop = log.scrollTop; // 同じ値でも代入すると、動いている途中で止まる
-      following = atBottom();
+      if (up) following = atBottom();
+      else if (operating) needsAlign = true;
+      else toBottom();
     }
-    for (const type of ['touchstart', 'wheel', 'keydown']) log.addEventListener(type, takeOver, { passive: true });
+
+    function toBottom(smooth = false) {
+      following = true;
+      nearBottom = true;
+      arrived = [];
+      if (document.activeElement === jump) log.focus({ preventScroll: true });
+      jump.hidden = true;
+      scrollLog(log.scrollHeight, smooth);
+      markRead();
+    }
+
+    function onScroll() {
+      if (operating) {
+        nearBottom = atBottom();
+        if (!touching) waitForSettle();
+      } else if (!glide) {
+        following = atBottom();
+        if (following) jump.hidden = true;
+      }
+      hideUnreadJumpIfSeen();
+      markRead();
+    }
+
+    function beginOperation() {
+      if (glide) {
+        endGlide();
+        log.scrollTop = log.scrollTop; // 同じ値でも代入すると、動いている途中で止まる
+        following = atBottom();
+      }
+      if (operating) return;
+      operating = true;
+      nearBottom = atBottom();
+      needsAlign = false;
+    }
+    function waitForSettle() {
+      clearTimeout(settleTimer);
+      settleTimer = setTimeout(endOperation, SETTLE_TIME);
+    }
+    function endOperation() {
+      operating = false;
+      // 今の一番下から測ると、長い投稿が届いただけで「離れている」ことになる。届いた最初の投稿の上端で測る。
+      const [first] = arrived;
+      const near = first
+        ? first.item.getBoundingClientRect().top - log.getBoundingClientRect().bottom <= NEAR_BOTTOM
+        : nearBottom || atBottom();
+      if (near && (first || needsAlign)) {
+        toBottom(arrived.length > 0 && arrived.length <= LIVELY_MAX);
+      } else {
+        following = near;
+        if (near) jump.hidden = true;
+        arrived = [];
+        markRead();
+      }
+    }
+    // pointercancelは、触れたままでもスクロールが始まると来るので使わない
+    const listeners = {
+      touchstart: () => {
+        touching = true;
+        clearTimeout(settleTimer);
+        beginOperation();
+      },
+      touchend: (event) => {
+        if (event.touches?.length) return;
+        touching = false;
+        waitForSettle();
+      },
+      wheel: () => {
+        beginOperation();
+        if (!touching) waitForSettle();
+      },
+      keydown: (event) => {
+        if (event.target !== log) return; // 中のボタンなどの操作は数えない
+        beginOperation();
+        if (!touching) waitForSettle();
+      },
+    };
+    listeners.touchcancel = listeners.touchend;
+    for (const [type, listener] of Object.entries(listeners)) log.addEventListener(type, listener, { passive: true });
+
+    // 入力欄が伸びたときなどに、一番下を見ていたらそのまま下に保つ
+    let observer = null;
+    if (typeof ResizeObserver === 'function') {
+      observer = new ResizeObserver(() => {
+        if (!entries.length) return;
+        if (operating) needsAlign = true;
+        else if (following && !glide) toBottom();
+      });
+      observer.observe(log);
+    }
+    ctx.onDestroy = () => {
+      endGlide();
+      clearTimeout(settleTimer);
+      observer?.disconnect();
+    };
 
     function markRead() {
-      if (!ctx.alive || !newest || newest.id <= readId) return;
+      if (!ctx.alive || !entries.length || newestId() <= readId) return;
       if (document.visibilityState !== 'visible' || !atBottom()) return;
-      const id = newest.id;
+      const id = newestId();
       readId = id;
       post(`${url}/read`, { messageId: id }).catch(() => {
         if (readId === id) readId = 0; // 次の更新で送り直す
@@ -1115,60 +1266,109 @@
 
     // ---- 表示
 
-    const separatorFor = (message) => h('p', { class: 'day' }, dayOf(message.createdAt));
     const onNewDay = (previous, message) => !previous || dayOf(previous.createdAt) !== dayOf(message.createdAt);
     const continues = (previous, message) => Boolean(previous) && previous.kind !== 'system' && message.kind !== 'system' &&
       previous.user.id === message.user.id && message.createdAt - previous.createdAt < SAME_WITHIN &&
       !onNewDay(previous, message);
 
-    // freshFrom: この投稿の前に「ここから未読」を置く。lively: 届いた動きを付ける。
-    function append(messages, { freshFrom = null, lively = false } = {}) {
+    // まだ出していない投稿を部品にする。previousは、その前に並ぶ投稿。
+    function createEntries(messages, previous) {
+      const added = [];
       for (const message of messages) {
         if (known.has(message.id)) continue;
         known.add(message.id);
-        const separator = onNewDay(newest, message) ? separatorFor(message) : null;
-        const fresh = message === freshFrom;
         const item = messageItem(message);
-        setGrouped(item, message, !fresh && continues(newest, message));
-        if (lively) item.classList.add('came');
-        if (separator) items.append(separator);
-        if (fresh) items.append(h('p', { class: 'fresh' }, 'ここから未読'));
-        items.append(item);
-        oldest ??= { message, item, separator, fresh };
-        newest = message;
+        setGrouped(item, message, continues(previous, message));
+        const separator = onNewDay(previous, message) ? h('p', { class: 'day' }, dayOf(message.createdAt)) : null;
+        added.push({ message, item, separator, fresh: null });
+        previous = message;
       }
+      return added;
+    }
+    const nodesOf = (added) => added.flatMap(({ separator, item }) => (separator ? [separator, item] : [item]));
+
+    function append(messages, { lively = false } = {}) {
+      const added = createEntries(messages, entries.at(-1)?.message);
+      if (lively) for (const { item } of added) item.classList.add('came');
+      items.append(...nodesOf(added));
+      entries.push(...added);
+      return added;
     }
 
     function prepend(messages) {
-      const added = messages.filter((message) => !known.has(message.id));
+      const added = createEntries(messages, null);
       if (!added.length) return;
-      const nodes = [];
-      let previous = null;
-      let first = null;
-      for (const message of added) {
-        known.add(message.id);
-        const separator = onNewDay(previous, message) ? separatorFor(message) : null;
-        const item = messageItem(message);
-        setGrouped(item, message, continues(previous, message));
-        if (separator) nodes.push(separator);
-        nodes.push(item);
-        first ??= { message, item, separator, fresh: false };
-        previous = message;
-      }
       // つなぎ目: 同じ日なら、これまで先頭にあった日付の区切りは要らない。続きかどうかも判定し直す。
-      if (!onNewDay(previous, oldest.message)) oldest.separator.remove();
-      setGrouped(oldest.item, oldest.message, !oldest.fresh && continues(previous, oldest.message));
-      items.prepend(...nodes);
-      oldest = first;
+      const [joint] = entries;
+      const previous = added.at(-1).message;
+      if (!onNewDay(previous, joint.message)) joint.separator.remove();
+      setGrouped(joint.item, joint.message, !joint.fresh && continues(previous, joint.message));
+      items.prepend(...nodesOf(added));
+      entries.unshift(...added);
     }
 
-    // 「ここから未読」を置く投稿。開いた時点の未読件数を、新しい側から数えて当てはめる。
-    // 2つの取得の間に届いた分でずれるときや、読み込んだ中に収まらないときは置かない。
-    function firstUnread(messages, { unreadCount, lastMessage }) {
-      if (!unreadCount || !lastMessage || lastMessage.id > messages.at(-1).id) return null;
-      const counted = messages.filter((message) =>
-        message.id <= lastMessage.id && message.kind !== 'system' && message.user.id !== me.id);
-      return counted.at(-unreadCount) ?? null;
+    // ---- ここから未読
+
+    let unread = null; // 開いた時点の { count, lastId }。未読がなければnull
+    let hasOlder = false;
+
+    // 未読の始まりの投稿。開いた時点の件数を、新しい側から数えて当てはめる。まだ読み込んでいなければnull。
+    function firstUnread() {
+      if (!unread || unread.lastId > newestId()) return null; // 件数と履歴の取得の間に届いた分が、まだ来ていない
+      const counted = entries.filter(({ message }) =>
+        message.id <= unread.lastId && message.kind !== 'system' && message.user.id !== me.id);
+      return counted.at(-unread.count) ?? null;
+    }
+    // 始まりが読み込まれていれば「ここから未読」を置き、その投稿を返す。置くのは一度だけ。
+    function placeFresh() {
+      const placed = entries.find((entry) => entry.fresh);
+      if (placed) return placed;
+      const entry = firstUnread();
+      if (!entry) return null;
+      entry.fresh = h('p', { class: 'fresh' }, 'ここから未読');
+      entry.item.before(entry.fresh);
+      setGrouped(entry.item, entry.message, false);
+      return entry;
+    }
+    const topInLog = (element) => element.getBoundingClientRect().top - log.getBoundingClientRect().top;
+    // 未読の始まりの、見える範囲の上端からの位置。まだ読み込んでいなければnull。
+    function unreadTop() {
+      const start = entries.find((entry) => entry.fresh) ?? firstUnread();
+      return start ? topInLog(start.fresh ?? start.item) : null;
+    }
+
+    // 開いたときに、未読の始まりが見える範囲より上なら道しるべを出す
+    function offerUnreadJump() {
+      if (!unread || unread.lastId > newestId()) return;
+      const top = unreadTop();
+      if (top === null ? !hasOlder : top >= 0) return;
+      unreadLabel.textContent = `未読${unread.count > 99 ? '99+' : unread.count}件へ`;
+      unreadJump.hidden = false;
+    }
+    function hideUnreadJumpIfSeen() {
+      if (unreadJump.hidden || unreadJump.disabled) return;
+      const top = unreadTop();
+      if (top === null || top < 0) return;
+      if (document.activeElement === unreadJump) log.focus({ preventScroll: true });
+      unreadJump.hidden = true;
+    }
+    async function goToUnread() {
+      if (unreadJump.disabled) return;
+      setBusy(unreadJump, true);
+      let start = placeFresh();
+      for (let i = 0; !start && hasOlder && i < UNREAD_PAGES; i++) {
+        if (!await loadOlder() || !ctx.alive) break;
+        start = placeFresh();
+      }
+      if (!ctx.alive) return;
+      setBusy(unreadJump, false);
+      // 見つからなければ、読めた所の一番上で「以前のメッセージを読む」と理由を見せる。もう一度押せば続きをたどる。
+      if (start || !hasOlder) {
+        unreadJump.hidden = true;
+        log.focus({ preventScroll: true });
+      }
+      following = false;
+      scrollLog(start ? log.scrollTop + topInLog(start.fresh) - 12 : 0, true, { up: true });
     }
 
     // ---- 読み込み
@@ -1176,26 +1376,44 @@
     async function loadLatest() {
       const [{ messages, hasMore }, channel] = await Promise.all([fetchPage(''), updateHeader()]);
       if (!ctx.alive) return;
+      hasOlder = hasMore;
       older.hidden = !hasMore;
       log.replaceChildren(older, olderError, items);
-      append(messages, { freshFrom: firstUnread(messages, channel) });
+      append(messages);
+      if (channel.unreadCount && channel.lastMessage) {
+        unread = { count: channel.unreadCount, lastId: channel.lastMessage.id };
+        older.classList.add('below-jump'); // 「未読N件へ」と重ならない位置に下げておく
+        placeFresh();
+      }
       toBottom();
+      offerUnreadJump();
     }
 
-    async function loadOlder() {
+    // 1ページさかのぼる。同時に2本走らせない。成功したらtrue。
+    let olderRunning = null;
+    function loadOlder() {
+      olderRunning ??= readOlder().finally(() => { olderRunning = null; });
+      return olderRunning;
+    }
+    async function readOlder() {
       setBusy(older, true);
       olderError.textContent = '';
       try {
-        const { messages, hasMore } = await fetchPage(`&before=${oldest.message.id}`);
-        if (!ctx.alive) return;
+        const { messages, hasMore } = await fetchPage(`&before=${entries[0].message.id}`);
+        if (!ctx.alive) return false;
         // 上に増えた分だけずらし、見ていた位置を保つ
         const { scrollHeight, scrollTop } = log;
         prepend(messages);
+        placeFresh();
+        hasOlder = hasMore;
         if (!hasMore && document.activeElement === older) log.focus({ preventScroll: true });
         older.hidden = !hasMore;
         log.scrollTop = scrollTop + (log.scrollHeight - scrollHeight);
+        hideUnreadJumpIfSeen();
+        return true;
       } catch (err) {
         olderError.textContent = err.message;
+        return false;
       } finally {
         setBusy(older, false);
       }
@@ -1205,37 +1423,31 @@
       let more = true;
       let total = 0; // この追いつき取得で増えた件数
       while (more && ctx.alive) {
-        await fetchThen(() => fetchPage(`&after=${newest.id}`), ({ messages, hasMore }, visible) => {
+        await fetchThen(() => fetchPage(`&after=${newestId()}`), ({ messages, hasMore }, visible) => {
           more = hasMore;
           if (!ctx.alive) return;
-          const added = messages.filter((message) => !known.has(message.id));
-          total += added.length;
-          if (!added.length) return;
+          const count = messages.filter((message) => !known.has(message.id)).length;
+          if (!count) return;
+          total += count;
           const lively = visible && !hasMore && total <= LIVELY_MAX;
-          const mine = added.some((message) => message.user.id === me.id && message.kind !== 'system');
-          const follow = glideTimer !== null || atBottom() || mine;
-          append(added, { lively });
-          if (follow) toBottom(lively);
-          else jump.hidden = false;
+          const follow = glide ? !glide.up : atBottom();
+          const added = append(messages, { lively });
+          const mine = added.some(({ message }) => message.user.id === me.id && message.kind !== 'system');
+          if (mine || (follow && !operating)) {
+            toBottom(lively);
+            return;
+          }
+          if (operating) arrived.push(...added);
+          jump.hidden = false;
         });
       }
       markRead();
     }
 
-    // 入力欄が伸びたときなどに、一番下を見ていたらそのまま下に保つ
-    let observer = null;
-    if (typeof ResizeObserver === 'function') {
-      observer = new ResizeObserver(() => { if (following && newest && glideTimer === null) toBottom(); });
-      observer.observe(log);
-    }
-    ctx.onDestroy = () => {
-      endGlide();
-      observer?.disconnect();
-    };
-
     load(ctx, log, async () => {
       await loadLatest();
       if (!ctx.alive) return;
+      const missedSome = unread !== null && unread.lastId > newestId();
       const catchUp = backgroundRefresh(ctx, loadNewer);
       const catchUpAll = backgroundRefresh(ctx, async () => {
         await catchUp();
@@ -1248,7 +1460,8 @@
         input.settle();
         if (ctx.alive) catchUp();
       };
-      catchUp(); // 読み込んでいる間に届いた分
+      await catchUp(); // 読み込んでいる間に届いた分
+      if (ctx.alive && missedSome) offerUnreadJump();
     });
   }
 
@@ -1292,16 +1505,38 @@
     return h('div', { class: file.inline === 'image' ? 'bubble media' : 'bubble' }, h('div', { class: 'file' }, preview, row));
   }
 
+  // 表示できていない画像の、読み直す関数。通信が戻ったときに1回ずつ呼ぶ。
+  const failedImages = new Set();
+  function retryImages() {
+    for (const retry of [...failedImages]) retry();
+  }
+
   function imagePreview(file) {
-    const button = h('button', {
-      type: 'button', class: 'image', 'aria-label': `${file.name}を大きく見る`, onClick: () => openViewer(button, file),
-    }, h('img', {
-      src: inlineUrl(file),
-      alt: '',
-      loading: 'lazy',
-      onError: () => button.replaceWith(h('p', { class: 'image failed' }, '画像を表示できません')),
-    }));
-    return button;
+    // 焦点が中にあれば、置き換えた後のボタンに移す
+    const swap = (from, to, focusOn) => {
+      const focused = from.contains(document.activeElement);
+      from.replaceWith(to);
+      if (focused) focusOn.focus({ preventScroll: true });
+    };
+    function showImage() {
+      const image = h('img', { src: inlineUrl(file), alt: '', loading: 'lazy', onError: () => showFailure(button) });
+      const button = h('button', {
+        type: 'button', class: 'image', 'aria-label': `${file.name}を大きく見る`, onClick: () => openViewer(button, file),
+      }, image);
+      return button;
+    }
+    function showFailure(button) {
+      const again = h('button', { type: 'button', 'aria-label': `${file.name}をもう一度表示`, onClick: retry }, 'もう一度表示');
+      const box = h('div', { class: 'image failed' }, h('p', {}, '画像を表示できません'), again);
+      function retry() {
+        failedImages.delete(retry);
+        const next = showImage();
+        swap(box, next, next);
+      }
+      swap(button, box, again);
+      if (box.isConnected) failedImages.add(retry);
+    }
+    return showImage();
   }
 
   const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
@@ -1316,7 +1551,9 @@
   function audioPlayer(file) {
     const audio = h('audio', { preload: 'none', src: inlineUrl(file) });
     const time = h('p', { class: 'clock' }, '音声');
-    const seek = h('input', { type: 'range', min: 0, max: 1000, value: 0, 'aria-label': `${file.name}の再生位置` });
+    const seek = h('input', {
+      type: 'range', min: 0, max: 1000, value: 0, disabled: true, 'aria-label': `${file.name}の再生位置`,
+    });
     const button = h('button', { type: 'button', class: 'round', onClick: toggle });
     let active = false; // 再生中か
     let failed = false;
@@ -1329,17 +1566,17 @@
     function showPosition() {
       seek.style.setProperty('--p', `${seek.value / 10}%`);
     }
+    const hasLength = () => Number.isFinite(audio.duration) && audio.duration > 0;
     function paint() {
       if (failed) return;
       const { currentTime, duration } = audio;
-      const hasLength = Number.isFinite(duration) && duration > 0;
-      if (hasLength) {
+      if (hasLength()) {
         seek.value = String((currentTime / duration) * 1000);
         time.textContent = `${clock(currentTime)} / ${clock(duration)}`;
       } else if (duration === Infinity) {
         time.textContent = clock(currentTime);
       }
-      seek.disabled = duration === Infinity;
+      seek.disabled = !hasLength(); // 長さが分かるまでは、動かしても効かない
       seek.setAttribute('aria-valuetext', clock(currentTime));
       showPosition();
     }
@@ -1350,6 +1587,7 @@
     function fail() {
       failed = true;
       time.textContent = '再生できません。ダウンロードして開いてください。';
+      seek.disabled = true;
       setActive(false);
     }
     async function toggle() {
@@ -1361,6 +1599,7 @@
       playing = audio;
       if (failed) {
         failed = false;
+        time.textContent = '音声';
         audio.load(); // 通信が切れて失敗した後は、読み込みからやり直す
       }
       try {
@@ -1380,8 +1619,25 @@
       follow();
     });
     seek.addEventListener('input', () => {
-      if (Number.isFinite(audio.duration)) audio.currentTime = (seek.value / 1000) * audio.duration;
+      if (hasLength()) audio.currentTime = (seek.value / 1000) * audio.duration;
       showPosition();
+    });
+    // ブラウザの既定では1回に1000分の1しか動かないので、秒で動かす
+    seek.addEventListener('keydown', (event) => {
+      if (!hasLength() || event.altKey || event.ctrlKey || event.metaKey) return;
+      const { currentTime, duration } = audio;
+      const target = {
+        ArrowLeft: currentTime - SEEK_STEP,
+        ArrowDown: currentTime - SEEK_STEP,
+        ArrowRight: currentTime + SEEK_STEP,
+        ArrowUp: currentTime + SEEK_STEP,
+        Home: 0,
+        End: duration,
+      }[event.key];
+      if (target === undefined) return;
+      event.preventDefault();
+      audio.currentTime = Math.min(Math.max(target, 0), duration);
+      paint();
     });
     return h('div', { class: 'player' }, button, seek, h('span'), time, audio);
   }
@@ -1395,6 +1651,7 @@
 
     const rows = new Map(); // 利用者のid → 行
     let shown = '';
+    ctx.forget = () => { shown = ''; };
     const update = async () => {
       const { users } = await get('/api/admin/users');
       const key = JSON.stringify(users);
@@ -1543,7 +1800,7 @@
 
   window.addEventListener('hashchange', route);
   window.addEventListener('popstate', () => closeViewer?.());
-  window.addEventListener('online', refreshView);
+  window.addEventListener('online', onOnline);
   document.addEventListener('visibilitychange', onVisibilityChange);
   setInterval(refreshView, POLL_INTERVAL);
 

@@ -131,6 +131,7 @@ test('UT-06 動きの指定は、動きを減らさない設定の中だけに�
   assert.ok(plainCss.includes('@media (prefers-reduced-motion: reduce)'));
   const reduce = block(plainCss, '@media (prefers-reduced-motion: reduce)');
   assert.match(reduce, /animation-duration: 1ms !important/);
+  assert.match(reduce, /\.loading \{ animation-delay: 200ms !important; \}/); // 短い読み込みでちらつかせない
   assert.match(reduce, /\.busy::after, \.composer\.sending::before, \.loading i::after \{[^}]*animation: none/);
   const outside = plainCss
     .replace(block(plainCss, '@media (prefers-reduced-motion: no-preference)'), '')
@@ -160,4 +161,8 @@ test('UT-27 押す部品と入力欄の大きさ', () => {
     ['.text-link', 'min-height'], ['summary', 'min-height'], ['input, textarea', 'min-height'],
     ['input[type="range"]', 'height'], ['.image img', 'height'],
   ]) assert.ok(size(selector, property) >= 44, selector);
+});
+
+test('UT-39 会話の履歴の焦点の枠は、隠れないよう内側に描く', () => {
+  assert.match(plainCss, /\.log:focus-visible \{ outline-offset: -\d+px; box-shadow: none; \}/);
 });

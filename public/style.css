@@ -92,6 +92,7 @@ h1, h2, p, ul, dl, dd { margin: 0; padding: 0; }
 ul { list-style: none; }
 h1:focus { outline: none; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; box-shadow: 0 0 0 2px var(--focus-gap); }
+.log:focus-visible { outline-offset: -3px; box-shadow: none; } /* 外側は帯と入力欄に隠れる */
 svg.i { flex: none; width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 .visually-hidden {
@@ -115,8 +116,7 @@ svg.i { flex: none; width: 24px; height: 24px; fill: none; stroke: currentColor;
   border-radius: 12px; color: inherit; text-decoration: none; transition: transform var(--move) var(--spring), background-color var(--quick);
 }
 .bar a:active { transform: scale(0.92); background: var(--log); transition-duration: var(--press); }
-.bar .stacked { flex-direction: column; gap: 1px; padding: 3px 6px; font-size: 0.75rem; line-height: 1.2; font-weight: 600; }
-.bar .people { gap: 5px; padding: 0 10px; font-size: 0.9375rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.bar .stacked { flex-direction: column; gap: 1px; padding: 3px 6px; font-size: 0.75rem; line-height: 1.2; font-weight: 600; white-space: nowrap; }
 
 /* 部屋の中: 上の帯が線の色になる。色は左から塗り進む */
 .room .bar { background: #14171c; color: #fff; border: 0; isolation: isolate; overflow: hidden; --focus: #fff; --focus-gap: #14171c; }
@@ -257,6 +257,8 @@ label.person:active { transform: scale(0.98); transition-duration: var(--press);
 
 .room-name { margin-bottom: 16px; font-size: 1.1875rem; font-weight: 800; line-height: 1.45; }
 
+.invite-heading { scroll-margin-top: 76px; } /* 上の帯に隠れない位置で止める */
+
 /* 参加者は部屋の線の上に並ぶ */
 .on-line { position: relative; }
 .on-line li { position: relative; padding-left: 4px; }
@@ -302,7 +304,7 @@ label.person:active { transform: scale(0.98); transition-duration: var(--press);
 .media .file-row { padding: 8px 4px 2px 8px; }
 .image { display: block; width: 100%; padding: 0; border: 0; border-radius: 13px; overflow: hidden; background: var(--log); }
 .image img { display: block; width: 100%; height: 176px; object-fit: contain; }
-.image.failed { display: flex; align-items: center; justify-content: center; height: 176px; color: var(--ink-2); font-size: 0.875rem; }
+.image.failed { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; height: 176px; color: var(--ink-2); font-size: 0.875rem; }
 .player { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 0 10px; align-items: center; }
 .player .round { width: 48px; height: 48px; background: var(--fill); border-color: var(--fill); color: #fff; }
 .player .round .i { fill: currentColor; }
@@ -313,11 +315,15 @@ input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius:
 input[type="range"]::-moz-range-track { height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--line) var(--p), var(--edge) var(--p)); }
 input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; margin-top: -8px; border: 5px solid var(--line); border-radius: 50%; background: var(--floor); transition: transform var(--move) var(--spring); }
 input[type="range"]::-moz-range-thumb { box-sizing: border-box; width: 22px; height: 22px; border: 5px solid var(--line); border-radius: 50%; background: var(--floor); }
+input[type="range"]:disabled { opacity: 0.55; cursor: default; }
 .mine input[type="range"] { --edge: var(--ink-2); }
 input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.25); }
 input[type="range"]:focus-visible { outline: 3px solid var(--focus); outline-offset: -4px; border-radius: 10px; }
 
 .jump { position: absolute; bottom: 14px; left: 0; right: 0; width: max-content; margin: 0 auto; border-radius: 24px; box-shadow: var(--shade); }
+/* 未読の始まりへの道しるべ。履歴より前に置くので、重なりの順を上げる */
+.to-unread { position: absolute; top: 12px; left: 0; right: 0; z-index: 1; width: max-content; margin: 0 auto; border-color: var(--line); border-radius: 24px; background: var(--raised); color: var(--line); box-shadow: var(--shade); }
+.older.below-jump { margin-top: 54px; }
 
 /* 入力欄 */
 .composer { position: relative; padding: 10px max(10px, env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left)); border-top: 1px solid var(--rule); background: var(--floor); }
@@ -400,7 +406,7 @@ details[open] summary::before { content: "▾"; }
   .came .said, .came .face, .came .author { animation: came var(--move) var(--out); }
   .mine.came .said { animation: sent 280ms var(--spring); transform-origin: right bottom; }
   .send.sent .i { animation: fly 420ms var(--out); }
-  .jump { animation: pop var(--move) var(--spring); }
+  .jump, .to-unread { animation: pop var(--move) var(--spring); }
   .route li.new::before { animation: draw-x var(--quick) var(--out) backwards; }
   .route li.new > * { animation: pop var(--move) var(--spring) 90ms backwards; }
   .fresh::before { animation: draw-x var(--draw) var(--out); transform-origin: left; }
@@ -417,5 +423,6 @@ details[open] summary::before { content: "▾"; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }
+  .loading { animation-delay: 200ms !important; }
   .busy::after, .composer.sending::before, .loading i::after { width: 100%; animation: none !important; }
 }
