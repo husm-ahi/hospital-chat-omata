@@ -238,7 +238,8 @@ details[open] summary::before { content: "▾"; }
 .log-area { position: relative; flex: 1; min-height: 0; }
 
 .log {
-  height: 100%;
+  position: absolute;
+  inset: 0;
   padding: 12px max(12px, env(safe-area-inset-right)) 12px max(12px, env(safe-area-inset-left));
   overflow-x: hidden;
   overflow-y: auto;
