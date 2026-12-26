@@ -1,0 +1,13 @@
+{
+  "name": "hospital-chat-omata",
+  "version": "1.0.0",
+  "private": true,
+  "description": "院内連絡用チャットWebアプリ",
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node --test 'test/**/*.test.js'",
+    "test:ui": "node --test 'test-ui/**/*.test.js'"
+  }
+}

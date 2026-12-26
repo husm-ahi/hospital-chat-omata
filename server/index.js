@@ -1,0 +1,33 @@
+import { createApp } from './app.js';
+import { ConfigError, loadConfig } from './config.js';
+
+const STARTUP_ERRORS = {
+  EADDRINUSE: (err) => `起動エラー: ポート ${err.port} は別のプログラムが使っています。PORT を変えてください。`,
+  EACCES: (err) => `起動エラー: ${err.path ?? `ポート ${err.port}`} を使う権限がありません。`,
+};
+
+function fail(err) {
+  if (err instanceof ConfigError) console.error(err.message);
+  else console.error(STARTUP_ERRORS[err.code]?.(err) ?? err);
+  process.exit(1);
+}
+
+try {
+  const config = loadConfig(process.env);
+  const app = await createApp(config);
+  app.server.on('error', fail);
+  app.server.listen(config.port, '0.0.0.0', () => {
+    console.log(`起動しました。http://localhost:${app.server.address().port}`);
+  });
+
+  const stop = () => {
+    app.close().then(() => process.exit(0), (err) => {
+      console.error(err);
+      process.exit(1);
+    });
+  };
+  process.on('SIGTERM', stop);
+  process.on('SIGINT', stop);
+} catch (err) {
+  fail(err);
+}

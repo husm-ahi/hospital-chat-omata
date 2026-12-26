@@ -1,0 +1,115 @@
+// node:sqliteを使うのはこのファイルだけにする
+import { DatabaseSync } from 'node:sqlite';
+
+const SCHEMA_VERSION = 1;
+
+const SCHEMA = `
+CREATE TABLE users (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  login_id      TEXT NOT NULL UNIQUE,
+  display_name  TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  role          TEXT NOT NULL CHECK (role IN ('user', 'admin')),
+  status        TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'rejected', 'disabled')),
+  created_at    INTEGER NOT NULL,
+  decided_at    INTEGER,
+  decided_by    INTEGER REFERENCES users(id)
+) STRICT;
+
+CREATE TABLE sessions (
+  token_hash   TEXT PRIMARY KEY,
+  user_id      INTEGER NOT NULL REFERENCES users(id),
+  created_at   INTEGER NOT NULL,
+  last_seen_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX sessions_user ON sessions(user_id);
+
+CREATE TABLE channels (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  name       TEXT NOT NULL,
+  created_by INTEGER NOT NULL REFERENCES users(id),
+  created_at INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE channel_members (
+  channel_id           INTEGER NOT NULL REFERENCES channels(id),
+  user_id              INTEGER NOT NULL REFERENCES users(id),
+  joined_at            INTEGER NOT NULL,
+  invited_by           INTEGER REFERENCES users(id),
+  last_read_message_id INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (channel_id, user_id)
+) STRICT;
+CREATE INDEX channel_members_user ON channel_members(user_id);
+
+CREATE TABLE messages (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  channel_id INTEGER NOT NULL REFERENCES channels(id),
+  user_id    INTEGER NOT NULL REFERENCES users(id),
+  kind       TEXT NOT NULL CHECK (kind IN ('text', 'file', 'system')),
+  body       TEXT NOT NULL,
+  client_key TEXT,
+  created_at INTEGER NOT NULL,
+  UNIQUE (channel_id, user_id, client_key)
+) STRICT;
+CREATE INDEX messages_channel ON messages(channel_id, id);
+
+CREATE TABLE files (
+  id            TEXT PRIMARY KEY,
+  message_id    INTEGER NOT NULL UNIQUE REFERENCES messages(id),
+  original_name TEXT NOT NULL,
+  mime          TEXT NOT NULL,
+  size          INTEGER NOT NULL,
+  created_at    INTEGER NOT NULL
+) STRICT;
+`;
+
+export function openDb(file) {
+  const raw = new DatabaseSync(file);
+  raw.exec('PRAGMA busy_timeout = 5000');
+  raw.exec('PRAGMA journal_mode = WAL');
+  raw.exec('PRAGMA synchronous = FULL');
+  raw.exec('PRAGMA foreign_keys = ON');
+
+  const statements = new Map();
+  const prepare = (sql) => {
+    let statement = statements.get(sql);
+    if (!statement) statements.set(sql, (statement = raw.prepare(sql)));
+    return statement;
+  };
+
+  const db = {
+    get: (sql, ...args) => prepare(sql).get(...args),
+    all: (sql, ...args) => prepare(sql).all(...args),
+    // 戻り値: { changes, lastInsertRowid }
+    run: (sql, ...args) => prepare(sql).run(...args),
+    // fnは同期関数に限る。途中でawaitすると他のリクエストの更新が混ざる。
+    tx(fn) {
+      raw.exec('BEGIN IMMEDIATE');
+      try {
+        const result = fn();
+        if (result instanceof Promise) throw new Error('トランザクション内で非同期処理は使えません');
+        raw.exec('COMMIT');
+        return result;
+      } catch (err) {
+        if (raw.isTransaction) raw.exec('ROLLBACK');
+        throw err;
+      }
+    },
+    close: () => raw.close(),
+  };
+
+  const { user_version: version } = db.get('PRAGMA user_version');
+  if (version === 0) {
+    db.tx(() => {
+      raw.exec(SCHEMA);
+      raw.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+    });
+  } else if (version !== SCHEMA_VERSION) {
+    raw.close();
+    throw new Error(`データベースの版(${version})に対応していません。`);
+  }
+  return db;
+}
+
+export const isDiskFull = (err) =>
+  err?.code === 'ENOSPC' || err?.code === 'EDQUOT' || err?.errcode === 13; // 13 = SQLITE_FULL
