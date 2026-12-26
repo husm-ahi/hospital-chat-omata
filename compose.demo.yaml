@@ -24,5 +24,7 @@ services:
         max-size: "10m"
         max-file: "5"
 
+# COMPOSE_PROJECT_NAME を設定した環境でも、ふだんの版のデータと重ならないよう、名前を固定する
 volumes:
   data:
+    name: hospital-chat-omata-demo_data

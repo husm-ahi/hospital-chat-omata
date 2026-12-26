@@ -1,7 +1,7 @@
 ARG NODE_IMAGE=docker.io/library/node:22-alpine
 FROM ${NODE_IMAGE}
 
-ENV NODE_ENV=production DATA_DIR=/data PORT=8080
+ENV NODE_ENV=production DATA_DIR=/data PORT=8080 IN_CONTAINER=1
 
 WORKDIR /app
 COPY package.json ./

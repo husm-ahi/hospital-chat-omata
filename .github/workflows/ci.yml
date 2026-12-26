@@ -75,8 +75,23 @@ jobs:
           test "$(login 8080 demo-sato "$password")" = 401
           usual=$(docker compose exec -T app cat /data/initial-admin-password.txt)
           echo "::add-mask::$usual"
+          docker compose -f compose.demo.yaml logs app | grep -F 'http://localhost:8081 で開けます'
+          docker compose logs app | grep -F 'http://localhost:8080 で開けます'
           docker compose -f compose.demo.yaml down -v
           test "$(login 8080 admin "$usual")" = 200
+          docker compose down -v
+      - name: COMPOSE_PROJECT_NAMEを設定していても、テストデータを消したときにふだんのデータが残る
+        env:
+          COMPOSE_PROJECT_NAME: shared
+        run: |
+          docker compose up -d --wait --wait-timeout 120
+          before=$(docker compose exec -T app sha256sum /data/initial-admin-password.txt)
+          docker compose -f compose.demo.yaml up -d --wait --wait-timeout 120
+          docker compose -f compose.demo.yaml down -v
+          docker volume inspect shared_data > /dev/null
+          docker compose up -d --wait --wait-timeout 120
+          test "$(docker compose exec -T app sha256sum /data/initial-admin-password.txt)" = "$before"
+          docker compose down -v
       - if: always()
         run: |
           docker compose logs app
@@ -102,6 +117,16 @@ jobs:
             command=$(grep -m 1 -- "^$1" "${2:-README.md}")
             echo "+ $command" >&2
             eval "$command"
+          }
+          # block <文字>: READMEで、その文字を含む最初の枠を丸ごと実行する
+          block() {
+            awk -v text="$1" '
+              /^```sh$/ { inside = 1; code = ""; next }
+              /^```$/ { if (inside && index(code, text)) { printf "%s", code; exit } inside = 0 }
+              inside { code = code $0 "\n" }
+            ' README.md > "$RUNNER_TEMP/block.sh"
+            test -s "$RUNNER_TEMP/block.sh"
+            bash -ex "$RUNNER_TEMP/block.sh"
           }
           ready() {
             for _ in $(seq 60); do curl -fsS -o /dev/null "http://localhost:$1/healthz" 2>/dev/null && return; sleep 1; done
@@ -131,9 +156,10 @@ jobs:
       - name: 起動、ログイン、停止、作り直し
         run: |
           . "$RUNNER_TEMP/lib.sh"
-          written 'podman build'
-          written 'podman run -d --name hospital-chat '
+          block 'podman build'
           ready 8080
+          sleep 3
+          ready 8080 # 枠を丸ごと貼っても、起動したままになる
           for host in localhost 127.0.0.1 '[::1]'; do curl -fsS -o /dev/null "http://$host:8080/healthz"; done
           podman healthcheck run hospital-chat
           test "$(podman exec hospital-chat id -u)" = 1000
@@ -173,14 +199,16 @@ jobs:
       - name: テストデータ版
         run: |
           . "$RUNNER_TEMP/lib.sh"
-          written 'podman run -d --name hospital-chat-demo '
+          block 'podman run -d --name hospital-chat-demo '
           ready 8081
+          sleep 3
+          ready 8081
+          podman logs hospital-chat-demo 2>&1 | grep -F 'http://localhost:8081 で開けます'
           password=$(written 'podman exec hospital-chat-demo cat' | sed -n 's/^パスワード(全員同じ): //p')
           test -n "$password"
           echo "::add-mask::$password"
           test "$(login 8081 demo-sato "$password")" = 200
-          written 'podman rm -f hospital-chat-demo'
-          written 'podman volume rm hospital-chat-omata-demo_data'
+          block 'podman rm -f hospital-chat-demo'
           podman volume exists hospital-chat-omata_data
       - if: always()
         run: podman logs hospital-chat

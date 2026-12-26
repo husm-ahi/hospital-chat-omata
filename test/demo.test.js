@@ -68,6 +68,7 @@ test('AT-93 イメージの名前を省略せず、2つのcomposeの違いは決
     '    restart: "no"',
     '      - "${DEMO_PORT:-8081}:8080"',
     '      DEMO_DATA: "1"',
+    '    name: hospital-chat-omata-demo_data',
   ]);
   assert.deepEqual(usual.filter((line) => !demo.includes(line)), [
     'name: hospital-chat-omata',
@@ -80,6 +81,62 @@ test('AT-93 イメージの名前を省略せず、2つのcomposeの違いは決
     '      MIN_FREE_MB: ${MIN_FREE_MB:-1024}',
   ]);
   for (const name of ['.gitignore', '.dockerignore']) assert.match(read(name), /^data-demo\/?$/m);
+});
+
+// 文書のコードの枠を、見出しと直前の文と一緒に取り出す
+function blocksIn(name) {
+  const blocks = [];
+  let heading = '';
+  let text = '';
+  let code = null;
+  for (const line of read(name).split('\n')) {
+    if (code) {
+      if (line === '```') {
+        blocks.push({ name, heading, text, code });
+        [text, code] = ['', null];
+      } else code.push(line);
+    } else if (line.startsWith('```')) code = [];
+    else if (line.startsWith('#')) [heading, text] = [line.replace(/^#+ /, ''), ''];
+    else text += `${line}\n`;
+  }
+  return blocks;
+}
+
+const KINDS = {
+  起動: /compose .*\bup\b|compose start|podman (run -d|start)|node server\/index\.js/,
+  確認: /cat \/data\/.+\.txt/,
+  停止: /compose (-f \S+ )?(stop|down)\b|podman (stop|rm)/,
+  消去: /down -v|podman volume rm/,
+};
+
+test('AT-104 コマンドの枠をまとめて貼っても、困ることが起きない', () => {
+  const blocks = [...blocksIn('README.md'), ...blocksIn('docs/運用.md')]
+    .map((block) => ({
+      ...block,
+      kinds: Object.keys(KINDS).filter((kind) => block.code.some((line) => KINDS[kind].test(line))),
+    }));
+  const having = (kind) => blocks.filter(({ kinds }) => kinds.includes(kind));
+
+  // 更新と復元の一連は、1つの操作として同じ枠に入れてよい
+  const isSeries = ({ heading, code }) => heading === '更新' || code[0] === 'git pull' || code.some((line) => /< backup|import/.test(line));
+  assert.equal(blocks.filter(isSeries).length, 4);
+  for (const { name, code, kinds } of blocks.filter((block) => !isSeries(block))) {
+    const alone = kinds.filter((kind) => kind !== '停止' || !kinds.includes('消去')); // 消す前に止めるのは1つの操作
+    assert.ok(alone.length <= 1, `${name}: ${code.join(' / ')}`);
+  }
+
+  // 添える文
+  assert.equal(having('確認').length, 4);
+  for (const { text } of having('確認')) assert.match(text, /出ないときは、数秒待ってからもう一度実行してください/);
+  const erasing = having('消去').filter((block) => !isSeries(block));
+  assert.equal(erasing.length, 4);
+  for (const { text, code } of erasing) {
+    assert.match(text, code.join().includes('demo') ? /試し終わったら、テストデータごと消します/ : /元に戻せません/);
+  }
+  const podman = having('確認').find(({ code }) => code[0].startsWith('podman exec hospital-chat '));
+  assert.match(podman.text, /`admin`/);
+  const erase = read('docs/運用.md').split('### 完全に消す')[1].split('\n###')[0];
+  assert.match(erase, /`podman volume ls`.*`podman volume rm hospital-chat-omata_data`/);
 });
 
 // ---- 中身 ----
@@ -337,6 +394,26 @@ test('AT-99・AT-102 データ領域と起動方法が食い違えば、何も�
   }
   assert.deepEqual(inspect(usual), usualBefore);
   assert.deepEqual(inspect(demo), demoBefore);
+});
+
+test('AT-105 起動の記録に、開くべきアドレスが出る', async (t) => {
+  const started = async (env) => {
+    const proc = await run(t, { DATA_DIR: newDir(t), ...env });
+    await proc.stop();
+    const line = proc.output.split('\n').find((each) => each.startsWith('起動しました。'));
+    return [line, new URL(proc.base).port];
+  };
+  const note = 'で開けます(公開するポートを変えたときは、その番号)。';
+  const container = { ...USUAL, IN_CONTAINER: '1' };
+  assert.equal((await started(container))[0], `起動しました。http://localhost:8080 ${note}`);
+  assert.equal((await started({ ...container, DEMO_DATA: '1' }))[0], `起動しました。http://localhost:8081 ${note}`);
+  for (const env of [USUAL, { DEMO_DATA: '1' }]) {
+    const [line, port] = await started(env);
+    assert.equal(line, `起動しました。http://localhost:${port}`);
+    assert.ok(!['8080', '8081'].includes(port));
+  }
+  assert.match(read('Dockerfile'), /^ENV .*\bIN_CONTAINER=1$/m);
+  assert.doesNotMatch(read('README.md') + read('docs/運用.md') + read('.env.example'), /IN_CONTAINER/);
 });
 
 test('AT-99 DEMO_DATAが1と空以外なら設定エラー。置き場所の既定も、ふだんと別になる', async (t) => {

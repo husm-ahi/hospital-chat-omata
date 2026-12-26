@@ -9,6 +9,13 @@ const STARTUP_ERRORS = {
 const DISK_FULL = '起動エラー: ディスクの空き容量が足りないため、データベースを開けません。' +
   '空きを作ってから起動し直してください。';
 
+// コンテナの中からは公開された番号が分からないので、版ごとの既定の番号を案内する
+function startedText(config, port) {
+  if (process.env.IN_CONTAINER !== '1') return `起動しました。http://localhost:${port}`;
+  return `起動しました。http://localhost:${config.demoData ? 8081 : 8080} で開けます` +
+    '(公開するポートを変えたときは、その番号)。';
+}
+
 function fail(err) {
   if (err instanceof ConfigError) console.error(err.message);
   else if (isDiskFull(err)) console.error(DISK_FULL);
@@ -24,7 +31,7 @@ try {
   app.server.on('error', fail);
   // アドレスは指定しない。IPv6とIPv4の両方で待ち、IPv6がない環境ではIPv4だけになる(設計書D50)
   app.server.listen(config.port, () => {
-    console.log(`起動しました。http://localhost:${app.server.address().port}`);
+    console.log(startedText(config, app.server.address().port));
   });
 
   const stop = () => {

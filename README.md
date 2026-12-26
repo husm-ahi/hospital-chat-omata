@@ -43,7 +43,7 @@ docker compose up -d --build
 
 ### 初期管理者のパスワード
 
-最初の起動で、IDが `admin` の管理者が1人作られます。パスワードは自動で作られるので、次のコマンドで確認してください。
+最初の起動で、IDが `admin` の管理者が1人作られます。パスワードは自動で作られるので、次のコマンドで確認してください。出ないときは、数秒待ってからもう一度実行してください。
 
 ```sh
 docker compose exec app cat /data/initial-admin-password.txt
@@ -69,20 +69,30 @@ ADMIN_PASSWORD='ここに決めたパスワード'
 
 ## podmanでの起動
 
-Dockerの代わりにpodmanでも動きます。root権限は要りません。上から順に、イメージの作成、起動、初期パスワードの確認です。
+Dockerの代わりにpodmanでも動きます。root権限は要りません。1行目でイメージを作り、2行目で起動します。
 
 ```sh
 podman build --format docker -t localhost/hospital-chat-omata .
 podman run -d --name hospital-chat --init --restart unless-stopped --stop-timeout 10 --log-opt max-size=10m -p 8080:8080 -v hospital-chat-omata_data:/data localhost/hospital-chat-omata
+```
+
+最初の起動で、IDが `admin` の管理者が1人作られます。パスワードは次のコマンドで確認してください。出ないときは、数秒待ってからもう一度実行してください。
+
+```sh
 podman exec hospital-chat cat /data/initial-admin-password.txt
 ```
 
 PCでは `http://localhost:8080` を開きます。スマートフォンからの[開き方](#開き方)も、Dockerのときと同じです。
 
-止めるときと、もう一度始めるときは、次のとおりです。PCを再起動した後も、`podman start` で始めてください。
+止めるときは、次のとおりです。データは残ります。
 
 ```sh
 podman stop hospital-chat
+```
+
+もう一度始めるときや、PCを再起動した後は、次のとおりです。
+
+```sh
 podman start hospital-chat
 ```
 
@@ -94,10 +104,15 @@ podman start hospital-chat
 
 ```sh
 docker compose -f compose.demo.yaml up -d --build
+```
+
+試用アカウントのパスワードを確認します。出ないときは、数秒待ってからもう一度実行してください。
+
+```sh
 docker compose -f compose.demo.yaml exec app cat /data/demo-accounts.txt
 ```
 
-`http://localhost:8081` を開き、下のIDと、2つ目のコマンドで出たパスワード(全員同じ)でログインします。パスワードは、テストデータを作るたびに変わります。
+`http://localhost:8081` を開き、下のIDと、いま確認したパスワード(全員同じ)でログインします。パスワードは、テストデータを作るたびに変わります。
 
 | ID | 表示名 | 状態 | 試せること |
 |---|---|---|---|
@@ -120,11 +135,23 @@ docker compose -f compose.demo.yaml exec app cat /data/demo-accounts.txt
 docker compose -f compose.demo.yaml down -v
 ```
 
-podmanでは、[上の `podman build`](#podmanでの起動) の後に、次の順で起動、パスワードの確認、消去をします。
+### podmanでテストデータを試す
+
+[上の `podman build`](#podmanでの起動) でイメージを作ってから、起動します。開くアドレスとIDは、Dockerのときと同じです。
 
 ```sh
 podman run -d --name hospital-chat-demo --init --stop-timeout 10 -p 8081:8080 -v hospital-chat-omata-demo_data:/data -e DEMO_DATA=1 localhost/hospital-chat-omata
+```
+
+パスワードを確認します。出ないときは、数秒待ってからもう一度実行してください。
+
+```sh
 podman exec hospital-chat-demo cat /data/demo-accounts.txt
+```
+
+試し終わったら、テストデータごと消します。
+
+```sh
 podman rm -f hospital-chat-demo
 podman volume rm hospital-chat-omata-demo_data
 ```
