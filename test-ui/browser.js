@@ -8,7 +8,7 @@ export async function openBrowser(t, base) {
   virtualConsole.on('jsdomError', (err) => errors.push(err.message));
   virtualConsole.on('error', (...args) => errors.push(args.join(' ')));
 
-  const browser = { cookie: '', offline: false, dropResponse: false, confirms: [], requests: [], sources: [] };
+  const browser = { cookie: '', offline: false, dropResponse: false, requests: [], sources: [] };
 
   async function bridgedFetch(url, init = {}) {
     if (browser.offline) throw new TypeError('Failed to fetch');
@@ -54,9 +54,10 @@ export async function openBrowser(t, base) {
       browser.window = window;
       window.fetch = bridgedFetch;
       window.EventSource = FakeEventSource;
+      // 確認は画面の中の板で行う。ブラウザの確認は使わない。
       window.confirm = (text) => {
-        browser.confirms.push(text);
-        return true;
+        errors.push(`confirmが呼ばれた: ${text}`);
+        return false;
       };
     },
   });

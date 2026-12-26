@@ -109,7 +109,8 @@ test('AT-50 申請からログアウトまでを画面の操作だけで通す',
   await hanako.until(() => hanako.bubbles().length === 3, '添付の投稿');
   await hanako.attach('sound', '録音.m4a', 'audio/x-m4a');
   await hanako.click('送信');
-  await hanako.until(() => hanako.document.querySelector('audio[controls][preload=none]'), '音声の表示');
+  await hanako.until(() => hanako.document.querySelector('audio[preload=none]'), '音声の表示');
+  assert.ok(hanako.all('button').some((el) => el.getAttribute('aria-label') === '録音.m4aを再生'));
 
   // 招待された人が、過去の履歴とファイルを見る
   await taro.login('taro', PASSWORD);
@@ -147,22 +148,24 @@ test('AT-50 却下・停止は確認してから実行し、再開もできる',
   await browser.click('ユーザ管理');
   await browser.see('申請(1件)');
 
-  browser.window.confirm = () => false;
   await browser.click('待子を却下');
+  await browser.click('やめる');
   await browser.click('花子を停止');
+  await browser.click('やめる');
   assert.equal(app.db.get("SELECT status FROM users WHERE login_id = 'machi'").status, 'pending');
   assert.equal(app.db.get('SELECT status FROM users WHERE id = ?', user.id).status, 'approved');
   assert.ok(!browser.all('button').some((el) => el.getAttribute('aria-label') === '管理者を停止'));
 
-  browser.window.confirm = (text) => browser.confirms.push(text);
   await browser.click('待子を却下');
+  await browser.click('却下する');
   await browser.see('却下した申請(1件)');
   await browser.click('花子を停止');
+  await browser.click('停止する');
   await browser.see('停止中');
-  assert.equal(browser.confirms.length, 2);
   await browser.click('花子を再開');
   await browser.gone('停止中');
   assert.equal((await app.client().login('hanako')).status, 200);
+  assert.deepEqual(browser.errors, []);
 });
 
 test('AT-50 パスワードを画面から変更できる', async (t) => {
