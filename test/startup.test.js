@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { Client, tempDir } from './helpers.js';
+import {
+  addChannel, addUser, Client, filesIn, loginAdmin, newKey, startApp, tempDir, waitFor,
+} from './helpers.js';
 
 const INDEX = fileURLToPath(new URL('../server/index.js', import.meta.url));
 
@@ -136,4 +139,23 @@ test('AT-63 SSEがつながったままでも、すぐに終了コード0で止�
   assert.equal(proc.code, 0, proc.output);
   assert.ok(Date.now() - started < 3000);
   assert.equal((await reader.read()).done, true);
+});
+
+test('AT-63 送信中のファイルがあっても、待つ時間を過ぎれば止まり、何も残らない', async (t) => {
+  const app = await startApp(t, { options: { shutdownWait: 200 } });
+  const admin = await loginAdmin(app);
+  const user = await addUser(app, admin, 'hanako');
+  const { id } = await addChannel(admin, [user]);
+  const request = http.request(
+    `${app.base}/api/channels/${id}/files?name=a&type=&clientKey=${newKey()}`,
+    { method: 'POST', headers: { Cookie: admin.cookie, 'X-Requested-With': 'innai-chat', 'Content-Length': 1000 } },
+  );
+  request.on('error', () => {});
+  request.write('half');
+  await waitFor(() => filesIn(app, 'tmp').length === 1);
+  const started = Date.now();
+  await app.close();
+  assert.ok(Date.now() - started < 1500);
+  assert.deepEqual([filesIn(app, 'tmp'), filesIn(app, 'files')], [[], []]);
+  assert.ok(!app.logs.some((entry) => entry.level === 'error'));
 });
