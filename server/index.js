@@ -22,7 +22,8 @@ try {
   const { createApp } = await import('./app.js');
   const app = await createApp(config);
   app.server.on('error', fail);
-  app.server.listen(config.port, '0.0.0.0', () => {
+  // アドレスは指定しない。IPv6とIPv4の両方で待ち、IPv6がない環境ではIPv4だけになる(設計書D50)
+  app.server.listen(config.port, () => {
     console.log(`起動しました。http://localhost:${app.server.address().port}`);
   });
 

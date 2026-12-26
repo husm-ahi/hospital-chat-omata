@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -164,4 +165,27 @@ test('AT-63 送信中のファイルがあっても、待つ時間を過ぎれ�
   assert.ok(Date.now() - started < 1500);
   assert.deepEqual([filesIn(app, 'tmp'), filesIn(app, 'files')], [[], []]);
   assert.ok(!app.logs.some((entry) => entry.level === 'error'));
+});
+
+test('AT-103 127.0.0.1でも、IPv6が使える環境なら[::1]でも応答する', async (t) => {
+  const proc = await run(t, { DATA_DIR: dataDir(t) });
+  assert.ok(proc.base, proc.output);
+  const { port } = new URL(proc.base);
+  const ipv6 = Object.values(os.networkInterfaces()).flat().some(({ address }) => address === '::1');
+  for (const host of ipv6 ? ['127.0.0.1', '[::1]'] : ['127.0.0.1']) {
+    const res = await fetch(`http://${host}:${port}/healthz`);
+    assert.equal(await res.text(), '{"ok":true}', host);
+  }
+  await proc.stop();
+  assert.equal(proc.code, 0);
+});
+
+test('AT-103 使用中のポートでは、理由を出して終了コード1で終わる', async (t) => {
+  const first = await run(t, { DATA_DIR: dataDir(t) });
+  const { port } = new URL(first.base);
+  const second = await run(t, { DATA_DIR: dataDir(t), PORT: port, ADMIN_PASSWORD: 'first-password', NODE_NO_WARNINGS: '1' });
+  assert.equal(second.base, undefined);
+  assert.equal(second.code, 1);
+  assert.equal(second.output.trim().split('\n').at(-1), `起動エラー: ポート ${port} は別のプログラムが使っています。PORT を変えてください。`);
+  await first.stop();
 });

@@ -103,14 +103,29 @@ jobs:
             echo "+ $command" >&2
             eval "$command"
           }
-          # podman 5以降では、localhostがIPv6(::1)でつながり、IPv4だけで待つアプリに届かないことがある
           ready() {
-            for _ in $(seq 60); do curl -fsS -o /dev/null "http://127.0.0.1:$1/healthz" 2>/dev/null && return; sleep 1; done
+            for _ in $(seq 60); do curl -fsS -o /dev/null "http://localhost:$1/healthz" 2>/dev/null && return; sleep 1; done
             return 1
           }
           login() {
             curl -sS -o /dev/null -w '%{http_code}' -H 'X-Requested-With: innai-chat' -H 'Content-Type: application/json' \
-              --data "{\"loginId\":\"$2\",\"password\":\"$3\"}" "http://127.0.0.1:$1/api/login"
+              --data "{\"loginId\":\"$2\",\"password\":\"$3\"}" "http://localhost:$1/api/login"
+          }
+          # talk <ポート> <管理者のパスワード>: 申請、承認、チャンネル作成、投稿をして、投稿が読めることを確かめる
+          talk() {
+            local jar base="http://localhost:$1" user channel
+            jar=$(mktemp)
+            call() {
+              curl -fsS -b "$jar" -c "$jar" -H 'X-Requested-With: innai-chat' -H 'Content-Type: application/json' "$@"
+            }
+            call -o /dev/null --data '{"loginId":"ci-user","displayName":"確認用","password":"ci-only-pass"}' "$base/api/register"
+            call -o /dev/null --data "{\"loginId\":\"admin\",\"password\":\"$2\"}" "$base/api/login"
+            user=$(call "$base/api/admin/users" | jq '.users[] | select(.loginId == "ci-user") | .id')
+            call -o /dev/null -X POST "$base/api/admin/users/$user/approve"
+            channel=$(call --data "{\"name\":\"確認\",\"memberIds\":[$user]}" "$base/api/channels" | jq .channel.id)
+            call -o /dev/null --data "{\"body\":\"復元の後の投稿\",\"clientKey\":\"$(cat /proc/sys/kernel/random/uuid)\"}" "$base/api/channels/$channel/messages"
+            call "$base/api/channels/$channel/messages" | jq -e '.messages[-1].body == "復元の後の投稿"'
+            rm "$jar"
           }
           EOF
       - name: 起動、ログイン、停止、作り直し
@@ -119,6 +134,7 @@ jobs:
           written 'podman build'
           written 'podman run -d --name hospital-chat '
           ready 8080
+          for host in localhost 127.0.0.1 '[::1]'; do curl -fsS -o /dev/null "http://$host:8080/healthz"; done
           podman healthcheck run hospital-chat
           test "$(podman exec hospital-chat id -u)" = 1000
           password=$(written 'podman exec hospital-chat cat')
@@ -148,9 +164,12 @@ jobs:
           podman volume rm hospital-chat-omata_data
           written 'podman volume create' docs/運用.md
           written 'podman volume import' docs/運用.md
+          written 'podman run --rm --user root' docs/運用.md
           written 'podman run -d --name hospital-chat ' docs/運用.md
           ready 8080
+          test "$(podman exec hospital-chat stat -c %U /data)" = node
           test "$(login 8080 admin "$password")" = 200
+          talk 8080 "$password"
       - name: テストデータ版
         run: |
           . "$RUNNER_TEMP/lib.sh"
