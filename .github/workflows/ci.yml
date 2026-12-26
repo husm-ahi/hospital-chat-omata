@@ -13,7 +13,7 @@ jobs:
           sed -i "s/listen(config.port, '0.0.0.0', /listen(config.port, /" server/index.js; grep -n 'listen(' server/index.js
           podman build -q --format docker -t localhost/b .
           podman info | grep -iE 'pasta|slirp|rootlessNetworkCmd' ; cat /etc/hosts; ip -br a
-          try() { for u in localhost 127.0.0.1 '[::1]' "$(hostname -I | cut -d' ' -f1)"; do echo "-- $u"; curl -sS -m 5 "http://$u:8080/healthz" 2>&1; echo; done; }
+          try() { for u in localhost 127.0.0.1 '[::1]' "$(hostname -I | cut -d' ' -f1)"; do echo "-- $u"; curl -sS -m 5 "http://$u:8080/healthz" 2>&1 || true; echo; done; }
           for i in a b; do echo "=== $i"; podman run -d --name $i -p 8080:8080 localhost/$i; sleep 5; try; podman exec $i cat /etc/hosts; podman rm -f $i; done
           echo "=== a, 127 only"; podman run -d --name c -p 0.0.0.0:8080:8080 localhost/a; sleep 5; try; podman rm -f c
           echo "=== docker a"; docker build -q -t a . >/dev/null; git checkout -q server; docker build -q -t a . ; docker run -d --name d -p 8080:8080 a; sleep 4; try
