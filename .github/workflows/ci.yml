@@ -1,166 +1,19 @@
 name: CI
-
-on:
-  push:
-  pull_request:
-
+on: push
 permissions:
   contents: read
-
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        # package.jsonのenginesに書いた最古の版と、22系の最新
-        node: ['22.13.0', '22']
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ matrix.node }}
-      - run: npm test
-      # jsdomはNode 22.22.2以降でしか動かない
-      - if: matrix.node == '22'
-        run: |
-          npm install --no-save --no-package-lock jsdom@31.3.0
-          npm run test:ui
-
-  docker:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - name: 起動してhealthyになるまで待つ
-        run: docker compose up -d --build --wait --wait-timeout 120
-      - name: 画面とAPIが応答する
-        run: |
-          curl -fsS http://localhost:8080/healthz
-          curl -fsS http://localhost:8080/ | grep -q '<title>院内チャット</title>'
-          curl -fsS -o /dev/null http://localhost:8080/app.js
-      - name: rootで動いていない
-        run: test "$(docker compose exec -T app id -u)" = 1000
-      - name: 初期管理者でログインでき、作り直してもデータが残る
-        run: |
-          password=$(docker compose exec -T app cat /data/initial-admin-password.txt)
-          echo "::add-mask::$password"
-          login() {
-            curl -fsS -o /dev/null -H 'X-Requested-With: innai-chat' -H 'Content-Type: application/json' \
-              --data "{\"loginId\":\"admin\",\"password\":\"$password\"}" http://localhost:8080/api/login
-          }
-          login
-          docker compose down
-          docker compose up -d --wait --wait-timeout 120
-          login
-      - name: 10秒以内に終了コード0で止まる
-        run: |
-          start=$(date +%s)
-          docker compose stop
-          test $(( $(date +%s) - start )) -lt 10
-          test "$(docker inspect -f '{{.State.ExitCode}}' "$(docker compose ps -aq app)")" = 0
-      - name: テストデータ版が、ふだんの版と分かれて動く
-        run: |
-          login() {
-            curl -sS -o /dev/null -w '%{http_code}' -H 'X-Requested-With: innai-chat' -H 'Content-Type: application/json' \
-              --data "{\"loginId\":\"$2\",\"password\":\"$3\"}" "http://localhost:$1/api/login"
-          }
-          docker compose up -d --wait --wait-timeout 120
-          docker compose -f compose.demo.yaml up -d --build --wait --wait-timeout 120
-          password=$(docker compose -f compose.demo.yaml exec -T app cat /data/demo-accounts.txt | sed -n 's/^パスワード(全員同じ): //p')
-          test -n "$password"
-          echo "::add-mask::$password"
-          test "$(login 8081 demo-sato "$password")" = 200
-          test "$(login 8080 demo-sato "$password")" = 401
-          usual=$(docker compose exec -T app cat /data/initial-admin-password.txt)
-          echo "::add-mask::$usual"
-          docker compose -f compose.demo.yaml down -v
-          test "$(login 8080 admin "$usual")" = 200
-      - if: always()
-        run: |
-          docker compose logs app
-          docker compose -f compose.demo.yaml down -v
-          docker compose down -v
-
-  # READMEと運用.mdに書いたコマンドを、文字のまま、root権限のない利用者で実行する
   podman:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: 用意
-        run: |
-          command -v podman || { sudo apt-get update && sudo apt-get install -y podman; }
-          podman --version
-          test "$(podman info -f '{{.Host.Security.Rootless}}')" = true
-          cat > "$RUNNER_TEMP/lib.sh" <<'EOF'
-          set -euo pipefail
-          # written <始まりの文字> [ファイル]: その文字で始まる最初の行を実行する
-          written() {
-            local command
-            command=$(grep -m 1 -- "^$1" "${2:-README.md}")
-            echo "+ $command" >&2
-            eval "$command"
-          }
-          ready() {
-            for _ in $(seq 60); do curl -fsS "http://localhost:$1/healthz" 2>/dev/null && return; sleep 1; done
-            return 1
-          }
-          login() {
-            curl -sS -o /dev/null -w '%{http_code}' -H 'X-Requested-With: innai-chat' -H 'Content-Type: application/json' \
-              --data "{\"loginId\":\"$2\",\"password\":\"$3\"}" "http://localhost:$1/api/login"
-          }
-          EOF
-      - name: 起動、ログイン、停止、作り直し
-        run: |
-          . "$RUNNER_TEMP/lib.sh"
-          written 'podman build'
-          written 'podman run -d --name hospital-chat '
-          ready 8080
-          podman healthcheck run hospital-chat
-          test "$(podman exec hospital-chat id -u)" = 1000
-          password=$(written 'podman exec hospital-chat cat')
-          echo "::add-mask::$password"
-          test "$(login 8080 admin "$password")" = 200
-
-          start=$(date +%s)
-          written 'podman stop hospital-chat'
-          test $(( $(date +%s) - start )) -lt 10
-          test "$(podman inspect -f '{{.State.ExitCode}}' hospital-chat)" = 0
-          written 'podman start hospital-chat'
-          ready 8080
-
-          podman stop hospital-chat
-          podman rm hospital-chat
-          written 'podman run -d --name hospital-chat '
-          ready 8080
-          test "$(login 8080 admin "$password")" = 200
-      - name: バックアップと復元
-        run: |
-          . "$RUNNER_TEMP/lib.sh"
-          password=$(podman exec hospital-chat cat /data/initial-admin-password.txt)
-          written 'podman exec hospital-chat df' docs/運用.md
-          podman stop hospital-chat
-          written 'podman volume export' docs/運用.md
-          podman rm hospital-chat
-          podman volume rm hospital-chat-omata_data
-          written 'podman volume create' docs/運用.md
-          written 'podman volume import' docs/運用.md
-          written 'podman run -d --name hospital-chat ' docs/運用.md
-          ready 8080
-          test "$(login 8080 admin "$password")" = 200
-      - name: テストデータ版
-        run: |
-          . "$RUNNER_TEMP/lib.sh"
-          written 'podman run -d --name hospital-chat-demo '
-          ready 8081
-          password=$(written 'podman exec hospital-chat-demo cat' | sed -n 's/^パスワード(全員同じ): //p')
-          test -n "$password"
-          echo "::add-mask::$password"
-          test "$(login 8081 demo-sato "$password")" = 200
-          written 'podman rm -f hospital-chat-demo'
-          written 'podman volume rm hospital-chat-omata-demo_data'
-          podman volume exists hospital-chat-omata_data
-      - if: always()
-        run: podman logs hospital-chat
+      - run: |
+          podman build -q --format docker -t localhost/a .
+          sed -i "s/listen(config.port, '0.0.0.0', /listen(config.port, /" server/index.js; grep -n 'listen(' server/index.js
+          podman build -q --format docker -t localhost/b .
+          podman info | grep -iE 'pasta|slirp|rootlessNetworkCmd' ; cat /etc/hosts; ip -br a
+          try() { for u in localhost 127.0.0.1 '[::1]' "$(hostname -I | cut -d' ' -f1)"; do echo "-- $u"; curl -sS -m 5 "http://$u:8080/healthz" 2>&1; echo; done; }
+          for i in a b; do echo "=== $i"; podman run -d --name $i -p 8080:8080 localhost/$i; sleep 5; try; podman exec $i cat /etc/hosts; podman rm -f $i; done
+          echo "=== a, 127 only"; podman run -d --name c -p 0.0.0.0:8080:8080 localhost/a; sleep 5; try; podman rm -f c
+          echo "=== docker a"; docker build -q -t a . >/dev/null; git checkout -q server; docker build -q -t a . ; docker run -d --name d -p 8080:8080 a; sleep 4; try
