@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
+      - run: npm install --no-save --no-package-lock jsdom@31.3.0
+      - run: npm run test:ui
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: 起動してhealthyになるまで待つ
+        run: docker compose up -d --build --wait --wait-timeout 120
+      - name: 画面とAPIが応答する
+        run: |
+          curl -fsS http://localhost:8080/healthz
+          curl -fsS http://localhost:8080/ | grep -q '<title>院内チャット</title>'
+          curl -fsS -o /dev/null http://localhost:8080/app.js
+      - name: rootで動いていない
+        run: test "$(docker compose exec -T app id -u)" = 1000
+      - name: 初期管理者でログインでき、作り直してもデータが残る
+        run: |
+          password=$(docker compose exec -T app cat /data/initial-admin-password.txt)
+          echo "::add-mask::$password"
+          login() {
+            curl -fsS -o /dev/null -H 'X-Requested-With: innai-chat' -H 'Content-Type: application/json' \
+              --data "{\"loginId\":\"admin\",\"password\":\"$password\"}" http://localhost:8080/api/login
+          }
+          login
+          docker compose down
+          docker compose up -d --wait --wait-timeout 120
+          login
+      - name: 10秒以内に終了コード0で止まる
+        run: |
+          start=$(date +%s)
+          docker compose stop
+          test $(( $(date +%s) - start )) -lt 10
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$(docker compose ps -aq app)")" = 0
+      - if: always()
+        run: docker compose logs app; docker compose down -v
