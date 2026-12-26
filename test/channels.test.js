@@ -8,7 +8,7 @@ async function setup(t, names = ['hanako', 'taro', 'jiro']) {
   const app = await startApp(t);
   const admin = await loginAdmin(app);
   const users = [];
-  for (const name of names) users.push(await addUser(app, admin, name, `${name}さん`.replace('さん', '')));
+  for (const name of names) users.push(await addUser(app, admin, name));
   return { app, admin, users };
 }
 
@@ -313,8 +313,8 @@ test('AT-30 非参加者は管理者でもすべて404で、存在しない場�
   for (const bad of ['0', '-1', 'abc', '1.5', '01', '99999999999999999999']) {
     expectError(await hanako.get(`/api/channels/${bad}`), 404, 'not_found');
   }
-  for (const bad of ['x', '..', '%2e%2e%2fapp.db', file.id.toUpperCase().replace(/^/, '')]) {
-    if (bad !== file.id) assert.equal((await hanako.get(`/api/files/${bad}`)).status, 404);
+  for (const bad of ['x', '%2e%2e%2fapp.db', `${file.id}0`]) {
+    expectError(await hanako.get(`/api/files/${bad}`), 404, 'not_found');
   }
   assert.equal(count(app, 'messages'), before);
   assert.equal(count(app, 'files'), 1);

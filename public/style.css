@@ -1,0 +1,300 @@
+:root {
+  color-scheme: light;
+  --ink: #1b2a2f;
+  --muted: #56676d;
+  --line: #d5dfe1;
+  --paper: #ffffff;
+  --ground: #eef3f3;
+  --brand: #0b6e75;
+  --brand-dark: #07545a;
+  --mine: #d3ecec;
+  --danger: #b3261e;
+  --note: #e2f1e5;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font: 16px/1.6 system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", Meiryo, sans-serif;
+  overflow-wrap: anywhere;
+}
+
+h1, h2, p, ul, dl, dd { margin: 0; padding: 0; }
+ul { list-style: none; }
+h2 { margin: 24px 0 8px; font-size: 1rem; }
+
+/* ---- 画面の枠 ---- */
+
+.screen {
+  display: flex;
+  flex-direction: column;
+  max-width: 720px;
+  min-height: 100vh;
+  min-height: 100dvh;
+  margin: 0 auto;
+  background: var(--paper);
+}
+
+/* チャンネル画面: 履歴だけがスクロールし、入力欄は下に固定される */
+.screen.fixed {
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+}
+
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 56px;
+  padding: 4px max(12px, env(safe-area-inset-right)) 4px max(12px, env(safe-area-inset-left));
+  padding-top: calc(4px + env(safe-area-inset-top));
+  background: var(--brand);
+  color: #fff;
+}
+
+.bar h1 {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 1.125rem;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.bar h1:focus { outline: none; }
+
+.bar a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: #fff;
+  font-size: 0.9375rem;
+  text-decoration: none;
+}
+
+.bar .icon-button { margin-left: -8px; font-size: 2rem; line-height: 1; }
+
+main {
+  flex: 1;
+  min-width: 0;
+  padding: 16px max(16px, env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+
+.fixed main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0;
+}
+
+.offline { padding: 6px 16px; background: #fff3d6; font-size: 0.875rem; }
+
+/* ---- ボタンと入力欄 ---- */
+
+button, .button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 1px solid var(--brand);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--brand-dark);
+  font: inherit;
+  font-weight: 600;
+  line-height: 1.3;
+  text-decoration: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+button.primary, .button.primary { background: var(--brand); color: #fff; }
+button:disabled { opacity: 0.5; cursor: default; }
+.wide { width: 100%; }
+
+:focus-visible { outline: 3px solid #f0a202; outline-offset: 2px; }
+
+input, textarea {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid #8a9a9f;
+  border-radius: 8px;
+  background: var(--paper);
+  color: inherit;
+  font: inherit;
+  font-size: 16px; /* これより小さいと、iPhoneが入力時に画面を拡大する */
+}
+
+input[type="checkbox"] { flex: none; width: 24px; min-height: 24px; height: 24px; accent-color: var(--brand); }
+
+.form { display: flex; flex-direction: column; gap: 16px; }
+.field label { display: block; margin-bottom: 4px; font-weight: 600; }
+.hint { color: var(--muted); font-size: 0.875rem; }
+.error { color: var(--danger); }
+.error:empty { display: none; }
+.note { margin-bottom: 16px; padding: 12px; border-radius: 8px; background: var(--note); }
+.empty { padding: 24px 0; color: var(--muted); text-align: center; }
+.center { margin-top: 16px; text-align: center; }
+
+.text-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 12px;
+  color: var(--brand-dark);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---- 一覧 ---- */
+
+.list > li { border-bottom: 1px solid var(--line); }
+
+.channel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  align-items: center;
+  min-height: 64px;
+  padding: 10px 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+.channel-title { font-weight: 600; }
+.channel-time { color: var(--muted); font-size: 0.8125rem; text-align: right; }
+
+.channel-title, .channel-last {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.channel-last { color: var(--muted); font-size: 0.875rem; }
+
+.badge {
+  justify-self: end;
+  min-width: 24px;
+  padding: 0 7px;
+  border-radius: 12px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  line-height: 24px;
+  text-align: center;
+}
+
+.person { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 6px 0; }
+.person-name { flex: 1; min-width: 0; }
+.login-id { display: block; color: var(--muted); font-size: 0.8125rem; }
+.tag { flex: none; padding: 2px 8px; border-radius: 6px; background: var(--ground); font-size: 0.8125rem; }
+
+.account { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 0; }
+.account > div:first-child { flex: 1 1 160px; min-width: 0; }
+.buttons { display: flex; gap: 8px; }
+
+details { margin-top: 24px; }
+summary { display: flex; align-items: center; min-height: 44px; font-weight: 600; cursor: pointer; }
+summary::before { content: "▸"; margin-right: 8px; }
+details[open] summary::before { content: "▾"; }
+
+.profile { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 16px; }
+.profile dt { color: var(--muted); }
+
+/* ---- チャンネル ---- */
+
+.log-area { position: relative; flex: 1; min-height: 0; }
+
+.log {
+  height: 100%;
+  padding: 12px max(12px, env(safe-area-inset-right)) 12px max(12px, env(safe-area-inset-left));
+  overflow-x: hidden;
+  overflow-y: auto;
+  overflow-anchor: none; /* 位置の調整はapp.jsで行う */
+  overscroll-behavior: contain;
+  background: var(--ground);
+}
+
+.older { display: flex; margin: 0 auto 12px; }
+.jump { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); box-shadow: 0 2px 8px rgb(0 0 0 / 0.3); }
+
+.day, .system { margin: 12px 0; color: var(--muted); font-size: 0.8125rem; text-align: center; }
+.day { font-weight: 600; }
+
+.message { display: flex; flex-direction: column; align-items: flex-start; margin: 10px 0; }
+.message.mine { align-items: flex-end; }
+.author { font-size: 0.8125rem; font-weight: 600; }
+.bubble { max-width: 85%; padding: 8px 12px; border-radius: 12px; background: var(--paper); }
+.mine .bubble { background: var(--mine); }
+.text { white-space: pre-wrap; }
+.message time { color: var(--muted); font-size: 0.75rem; }
+
+.file .file-name { font-weight: 600; }
+.file-meta { color: var(--muted); font-size: 0.8125rem; }
+.file .button { margin-top: 6px; }
+
+/* 読み込みの前後で高さが変わらないようにし、見ている位置がずれるのを防ぐ */
+.image { display: block; width: 220px; max-width: 100%; }
+.image img { display: block; width: 100%; height: 200px; object-fit: contain; background: rgb(0 0 0 / 0.06); border-radius: 6px; }
+audio { display: block; width: 220px; max-width: 100%; height: 54px; }
+
+.composer {
+  padding: 8px max(8px, env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  border-top: 1px solid var(--line);
+  background: var(--paper);
+}
+
+.composer-row { position: relative; display: flex; align-items: flex-end; gap: 8px; }
+.composer textarea { flex: 1; min-width: 0; line-height: 1.5; resize: none; }
+.composer-row button { flex: none; }
+
+.attach {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  color: var(--brand-dark);
+  font-size: 1.5rem;
+  cursor: pointer;
+}
+
+input:focus-visible + .attach { outline: 3px solid #f0a202; }
+input:disabled + .attach { opacity: 0.5; }
+
+.draft-file, .draft-error { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.draft-file > span, .draft-error > span { flex: 1; min-width: 0; max-height: 5em; overflow-y: auto; font-size: 0.875rem; }

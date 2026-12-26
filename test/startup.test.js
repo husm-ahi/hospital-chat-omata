@@ -107,7 +107,7 @@ test('AT-17 誤った設定では、理由を日本語で1行出して終了コ�
     const proc = await run(t, { DATA_DIR: dataDir(t), [name]: value });
     assert.equal(proc.code, 1, `${name}=${value}`);
     assert.match(proc.output.trim(), new RegExp(`^設定エラー: ${name} .*$`));
-    assert.ok(!proc.output.includes(value) || value.length < 5 || name !== 'ADMIN_PASSWORD');
+    if (name === 'ADMIN_PASSWORD') assert.ok(!proc.output.includes(value));
   }
 });
 
