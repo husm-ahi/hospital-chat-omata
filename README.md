@@ -77,6 +77,8 @@ podman run -d --name hospital-chat --init --restart unless-stopped --stop-timeou
 podman exec hospital-chat cat /data/initial-admin-password.txt
 ```
 
+PCのブラウザで `http://localhost:8080` を開きます。新しいpodman(5以降)では、`localhost` でつながらないことがあります。そのときは `http://127.0.0.1:8080` を開いてください。スマートフォンからの開き方は、[Dockerのとき](#開き方)と同じです。
+
 止めるときと、もう一度始めるときは、次のとおりです。PCを再起動した後も、`podman start` で始めてください。
 
 ```sh
@@ -118,7 +120,7 @@ docker compose -f compose.demo.yaml exec app cat /data/demo-accounts.txt
 docker compose -f compose.demo.yaml down -v
 ```
 
-podmanでは、[上の `podman build`](#podmanでの起動) の後に、次の順で起動、パスワードの確認、消去をします。
+podmanでは、[上の `podman build`](#podmanでの起動) の後に、次の順で起動、パスワードの確認、消去をします。`http://localhost:8081` で開けないときは、`http://127.0.0.1:8081` を開いてください。
 
 ```sh
 podman run -d --name hospital-chat-demo --init --stop-timeout 10 -p 8081:8080 -v hospital-chat-omata-demo_data:/data -e DEMO_DATA=1 localhost/hospital-chat-omata

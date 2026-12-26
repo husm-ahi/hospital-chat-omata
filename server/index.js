@@ -22,7 +22,7 @@ try {
   const { createApp } = await import('./app.js');
   const app = await createApp(config);
   app.server.on('error', fail);
-  app.server.listen(config.port, '0.0.0.0', () => {
+  app.server.listen(config.port, () => {
     console.log(`起動しました。http://localhost:${app.server.address().port}`);
   });
 
