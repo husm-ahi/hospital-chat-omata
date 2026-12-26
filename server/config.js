@@ -27,6 +27,10 @@ export function loadConfig(env) {
   if (adminPassword !== null && !isValidPassword(adminPassword)) {
     throw new ConfigError('設定エラー: ADMIN_PASSWORD は8〜128文字で指定してください。');
   }
+  const demoData = env.DEMO_DATA || '';
+  if (demoData !== '' && demoData !== '1') {
+    throw new ConfigError('設定エラー: DEMO_DATA は 1 を指定するか、何も書かないでください。');
+  }
   const maxUploadMb = intSetting(env, 'MAX_UPLOAD_MB', 100, 1, 2048);
   const dailyUploadMb = intSetting(env, 'DAILY_UPLOAD_MB', 2048, 1, 1_000_000);
   if (dailyUploadMb < maxUploadMb) {
@@ -34,7 +38,8 @@ export function loadConfig(env) {
   }
   return {
     port: intSetting(env, 'PORT', 8080, 0, 65535),
-    dataDir: path.resolve(env.DATA_DIR || './data'),
+    dataDir: path.resolve(env.DATA_DIR || (demoData ? './data-demo' : './data')),
+    demoData: demoData === '1',
     adminLoginId: adminLoginId.toLowerCase(),
     adminPassword,
     maxUploadBytes: maxUploadMb * MB,

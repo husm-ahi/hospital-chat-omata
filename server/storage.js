@@ -122,6 +122,13 @@ export class Storage {
     }
   }
 
+  // 手元で作った内容を保存する(テストデータ用)
+  add(data) {
+    const id = crypto.randomBytes(16).toString('hex');
+    fs.writeFileSync(path.join(this.filesDir, id), data, { mode: 0o600, flag: 'wx', flush: true });
+    return { id, size: data.length };
+  }
+
   async remove(id) {
     await fsp.rm(path.join(this.filesDir, id), { force: true });
   }

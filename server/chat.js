@@ -37,6 +37,11 @@ function titleOf(name, names, count) {
   return count > TITLE_NAMES ? `${shown} ほか${count - TITLE_NAMES}人` : shown;
 }
 
+// 参加や作成を知らせる文(systemの投稿)
+export const createdText = (name) => `${name}さんがチャンネルを作成しました`;
+export const invitedText = (name, invited) =>
+  `${name}さんが${invited.map((each) => `${each}さん`).join('、')}を招待しました`;
+
 export class Chat {
   constructor({ db, now, events, rates }) {
     this.db = db;
@@ -140,7 +145,7 @@ export class Chat {
       const id = Number(lastInsertRowid);
       this.#addMember(id, user.id, null, 0, time);
       for (const memberId of names.keys()) this.#addMember(id, memberId, user.id, 0, time);
-      this.#insertMessage(id, user.id, 'system', `${user.displayName}さんがチャンネルを作成しました`, null);
+      this.#insertMessage(id, user.id, 'system', createdText(user.displayName), null);
       return id;
     });
     this.rates.channels.count(user.id);
@@ -158,8 +163,7 @@ export class Chat {
       const lastId = this.#lastMessageId(channelId);
       const time = this.now();
       for (const id of names.keys()) this.#addMember(channelId, id, user.id, lastId, time);
-      const invited = [...names.values()].map((name) => `${name}さん`).join('、');
-      this.#insertMessage(channelId, user.id, 'system', `${user.displayName}さんが${invited}を招待しました`, null);
+      this.#insertMessage(channelId, user.id, 'system', invitedText(user.displayName, [...names.values()]), null);
       return true;
     });
     if (added) {

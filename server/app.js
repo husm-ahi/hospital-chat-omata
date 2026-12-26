@@ -6,6 +6,7 @@ import { ensureAdmin } from './admin-setup.js';
 import { hashPassword, HOUR, LoginLimiter, MINUTE, Sessions, verifyPassword } from './auth.js';
 import { Chat } from './chat.js';
 import { openDb } from './db.js';
+import { ensureDemoData, refuseDemoData } from './demo-data.js';
 import { Events } from './events.js';
 import { createHandler, Router } from './http.js';
 import { DEFAULT_LIMITS, RateLimit, Turns } from './limits.js';
@@ -41,7 +42,12 @@ export async function createApp(config, options = {}) {
   const storage = new Storage(config.dataDir, config.maxUploadBytes, log, limits.uploadIdle);
   const db = openDb(path.join(config.dataDir, 'app.db'), guard);
   try {
-    await ensureAdmin({ db, config, now, notice });
+    if (config.demoData) {
+      await ensureDemoData({ db, config, now, notice, storage });
+    } else {
+      refuseDemoData(db);
+      await ensureAdmin({ db, config, now, notice });
+    }
   } catch (err) {
     db.close();
     throw err;

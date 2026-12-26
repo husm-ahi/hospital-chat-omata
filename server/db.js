@@ -2,6 +2,7 @@
 import { DatabaseSync } from 'node:sqlite';
 
 const SCHEMA_VERSION = 1;
+const DEMO_MARK = 1212367921; // テストデータを入れたDBだけに付ける印(application_id)。ふだんは0
 
 const SCHEMA = `
 CREATE TABLE users (
@@ -107,6 +108,9 @@ export function openDb(file, guard = (event, run) => run()) {
         throw err;
       }
     },
+    // テストデータ用の印。トランザクションの中で付け、取り消されれば元に戻る。
+    isDemo: () => raw.prepare('PRAGMA application_id').get().application_id === DEMO_MARK,
+    markDemo: () => raw.exec(`PRAGMA application_id = ${DEMO_MARK}`),
     close: () => raw.close(),
   };
 

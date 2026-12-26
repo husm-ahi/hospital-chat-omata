@@ -60,5 +60,107 @@ jobs:
           docker compose stop
           test $(( $(date +%s) - start )) -lt 10
           test "$(docker inspect -f '{{.State.ExitCode}}' "$(docker compose ps -aq app)")" = 0
+      - name: テストデータ版が、ふだんの版と分かれて動く
+        run: |
+          login() {
+            curl -sS -o /dev/null -w '%{http_code}' -H 'X-Requested-With: innai-chat' -H 'Content-Type: application/json' \
+              --data "{\"loginId\":\"$2\",\"password\":\"$3\"}" "http://localhost:$1/api/login"
+          }
+          docker compose up -d --wait --wait-timeout 120
+          docker compose -f compose.demo.yaml up -d --build --wait --wait-timeout 120
+          password=$(docker compose -f compose.demo.yaml exec -T app cat /data/demo-accounts.txt | sed -n 's/^パスワード(全員同じ): //p')
+          test -n "$password"
+          echo "::add-mask::$password"
+          test "$(login 8081 demo-sato "$password")" = 200
+          test "$(login 8080 demo-sato "$password")" = 401
+          usual=$(docker compose exec -T app cat /data/initial-admin-password.txt)
+          echo "::add-mask::$usual"
+          docker compose -f compose.demo.yaml down -v
+          test "$(login 8080 admin "$usual")" = 200
       - if: always()
-        run: docker compose logs app; docker compose down -v
+        run: |
+          docker compose logs app
+          docker compose -f compose.demo.yaml down -v
+          docker compose down -v
+
+  # READMEと運用.mdに書いたコマンドを、文字のまま、root権限のない利用者で実行する
+  podman:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: 用意
+        run: |
+          command -v podman || { sudo apt-get update && sudo apt-get install -y podman; }
+          podman --version
+          test "$(podman info -f '{{.Host.Security.Rootless}}')" = true
+          cat > "$RUNNER_TEMP/lib.sh" <<'EOF'
+          set -euo pipefail
+          # written <始まりの文字> [ファイル]: その文字で始まる最初の行を実行する
+          written() {
+            local command
+            command=$(grep -m 1 -- "^$1" "${2:-README.md}")
+            echo "+ $command" >&2
+            eval "$command"
+          }
+          ready() {
+            for _ in $(seq 60); do curl -fsS "http://localhost:$1/healthz" 2>/dev/null && return; sleep 1; done
+            return 1
+          }
+          login() {
+            curl -sS -o /dev/null -w '%{http_code}' -H 'X-Requested-With: innai-chat' -H 'Content-Type: application/json' \
+              --data "{\"loginId\":\"$2\",\"password\":\"$3\"}" "http://localhost:$1/api/login"
+          }
+          EOF
+      - name: 起動、ログイン、停止、作り直し
+        run: |
+          . "$RUNNER_TEMP/lib.sh"
+          written 'podman build'
+          written 'podman run -d --name hospital-chat '
+          ready 8080
+          podman healthcheck run hospital-chat
+          test "$(podman exec hospital-chat id -u)" = 1000
+          password=$(written 'podman exec hospital-chat cat')
+          echo "::add-mask::$password"
+          test "$(login 8080 admin "$password")" = 200
+
+          start=$(date +%s)
+          written 'podman stop hospital-chat'
+          test $(( $(date +%s) - start )) -lt 10
+          test "$(podman inspect -f '{{.State.ExitCode}}' hospital-chat)" = 0
+          written 'podman start hospital-chat'
+          ready 8080
+
+          podman stop hospital-chat
+          podman rm hospital-chat
+          written 'podman run -d --name hospital-chat '
+          ready 8080
+          test "$(login 8080 admin "$password")" = 200
+      - name: バックアップと復元
+        run: |
+          . "$RUNNER_TEMP/lib.sh"
+          password=$(podman exec hospital-chat cat /data/initial-admin-password.txt)
+          written 'podman exec hospital-chat df' docs/運用.md
+          podman stop hospital-chat
+          written 'podman volume export' docs/運用.md
+          podman rm hospital-chat
+          podman volume rm hospital-chat-omata_data
+          written 'podman volume create' docs/運用.md
+          written 'podman volume import' docs/運用.md
+          written 'podman run -d --name hospital-chat ' docs/運用.md
+          ready 8080
+          test "$(login 8080 admin "$password")" = 200
+      - name: テストデータ版
+        run: |
+          . "$RUNNER_TEMP/lib.sh"
+          written 'podman run -d --name hospital-chat-demo '
+          ready 8081
+          password=$(written 'podman exec hospital-chat-demo cat' | sed -n 's/^パスワード(全員同じ): //p')
+          test -n "$password"
+          echo "::add-mask::$password"
+          test "$(login 8081 demo-sato "$password")" = 200
+          written 'podman rm -f hospital-chat-demo'
+          written 'podman volume rm hospital-chat-omata-demo_data'
+          podman volume exists hospital-chat-omata_data
+      - if: always()
+        run: podman logs hospital-chat

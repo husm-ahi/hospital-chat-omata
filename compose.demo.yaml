@@ -1,0 +1,28 @@
+# テストデータ入りの起動。ふだんの版(compose.yaml)とは、名前、データ、ポートがすべて別になる。
+#   docker compose -f compose.demo.yaml up -d --build
+name: hospital-chat-omata-demo
+
+services:
+  app:
+    build:
+      context: .
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-docker.io/library/node:22-alpine}
+    init: true
+    restart: "no"
+    stop_grace_period: 10s
+    ports:
+      - "${DEMO_PORT:-8081}:8080"
+    environment:
+      DEMO_DATA: "1"
+    volumes:
+      - data:/data
+    # ログがディスクを使い切らないよう、合わせて約50MBで古いものから消す
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+volumes:
+  data:

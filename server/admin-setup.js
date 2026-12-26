@@ -37,6 +37,7 @@ export async function ensureAdmin({ db, config, now, notice }) {
   if (config.adminPassword === null) {
     notice('初期パスワードは次のコマンドで確認してください。');
     notice('  docker compose exec app cat /data/initial-admin-password.txt');
+    notice('  (podmanの場合: podman exec hospital-chat cat /data/initial-admin-password.txt)');
     notice(`  (Dockerを使わない場合: cat ${passwordFile(config.dataDir)})`);
   }
 }

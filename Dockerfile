@@ -1,4 +1,4 @@
-ARG NODE_IMAGE=node:22-alpine
+ARG NODE_IMAGE=docker.io/library/node:22-alpine
 FROM ${NODE_IMAGE}
 
 ENV NODE_ENV=production DATA_DIR=/data PORT=8080

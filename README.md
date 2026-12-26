@@ -31,7 +31,7 @@
 
 ## 必要なもの
 
-DockerとDocker Compose(`docker compose` が使えるもの)だけです。初回は、土台になる `node:22-alpine` を取得するためにインターネット接続が必要です。
+DockerとDocker Compose(`docker compose` が使えるもの)、または[podman](#podmanでの起動)だけです。初回は、土台になる `node:22-alpine` を取得するためにインターネット接続が必要です。
 
 ## 起動
 
@@ -67,6 +67,66 @@ ADMIN_PASSWORD='ここに決めたパスワード'
 
 管理者のIDは、`ADMIN_LOGIN_ID` で `admin` 以外にすることを勧めます。推測されにくくなり、管理者のログインを妨害されにくくなります。これも効くのは最初の起動だけです。
 
+## podmanでの起動
+
+Dockerの代わりにpodmanでも動きます。root権限は要りません。上から順に、イメージの作成、起動、初期パスワードの確認です。
+
+```sh
+podman build --format docker -t localhost/hospital-chat-omata .
+podman run -d --name hospital-chat --init --restart unless-stopped --stop-timeout 10 --log-opt max-size=10m -p 8080:8080 -v hospital-chat-omata_data:/data localhost/hospital-chat-omata
+podman exec hospital-chat cat /data/initial-admin-password.txt
+```
+
+止めるときと、もう一度始めるときは、次のとおりです。PCを再起動した後も、`podman start` で始めてください。
+
+```sh
+podman stop hospital-chat
+podman start hospital-chat
+```
+
+更新、消去、バックアップ、自動での起動、`podman compose` を使う方法は[運用](docs/運用.md#podmanでの運用)にあります。
+
+## テストデータ入りで試す
+
+架空の利用者と会話が入った状態で起動し、すぐに試せます。ふだんの版とは名前もデータもポートも別なので、同時に動かせます。次のコマンドは、どれもふだんの版のデータに触れません。
+
+```sh
+docker compose -f compose.demo.yaml up -d --build
+docker compose -f compose.demo.yaml exec app cat /data/demo-accounts.txt
+```
+
+`http://localhost:8081` を開き、下のIDと、2つ目のコマンドで出たパスワード(全員同じ)でログインします。パスワードは、テストデータを作るたびに変わります。
+
+| ID | 表示名 | 状態 | 試せること |
+|---|---|---|---|
+| `demo-sato` | 佐藤 花子(例) | 承認済み | **最初にお勧め。** 未読、画像、音声、いろいろな会話 |
+| `demo-suzuki` | 鈴木 一郎(例) | 承認済み | 2人目として、会話のやり取り |
+| `demo-takahashi` | 高橋 美咲(例) | 承認済み | 同上 |
+| `demo-tanaka` | 田中 健(例) | 承認済み | 同上 |
+| `demo-admin` | 管理者(例) | 承認済み、管理者 | 申請の承認と却下、利用の停止と再開 |
+| `demo-kobayashi` | 小林 学(例) | 停止中 | 管理者による再開 |
+| `demo-ito` | 伊藤 彩(例) | 承認待ち | 管理者による承認 |
+| `demo-watanabe` | 渡辺 翔(例) | 承認待ち | 管理者による却下 |
+| `demo-kato` | 加藤 蓮(例) | 却下 | 却下した申請の表示、もう一度の申請 |
+
+- **実在の患者や職員の情報を入れないでください。** 実際の業務にも使わないでください。
+- 同じブラウザでは、ふだんの版と同時にログインできません。同時に見たいときは、別のブラウザかプライベートウィンドウを使ってください。
+
+試し終わったら、テストデータごと消します。もう一度起動すると、新しいテストデータになります。
+
+```sh
+docker compose -f compose.demo.yaml down -v
+```
+
+podmanでは、[上の `podman build`](#podmanでの起動) の後に、次の順で起動、パスワードの確認、消去をします。
+
+```sh
+podman run -d --name hospital-chat-demo --init --stop-timeout 10 -p 8081:8080 -v hospital-chat-omata-demo_data:/data -e DEMO_DATA=1 localhost/hospital-chat-omata
+podman exec hospital-chat-demo cat /data/demo-accounts.txt
+podman rm -f hospital-chat-demo
+podman volume rm hospital-chat-omata-demo_data
+```
+
 ## 開き方
 
 | 開く端末 | アドレス |
@@ -91,7 +151,7 @@ ADMIN_PASSWORD='ここに決めたパスワード'
 
 | 文書 | 内容 |
 |---|---|
-| [運用](docs/運用.md) | 停止、更新、消去、バックアップと復元、設定項目、使いすぎを防ぐ上限、ディスクの空き容量、Dockerを使わない起動、テスト、制約、構成 |
+| [運用](docs/運用.md) | 停止、更新、消去、バックアップと復元、設定項目、使いすぎを防ぐ上限、ディスクの空き容量、podmanでの運用、テストデータ、Dockerを使わない起動、テスト、制約、構成 |
 | [画面の説明](docs/画面.md) | チャンネルの色、主な画面、動き、使い勝手、見やすさへの配慮 |
 | [設計書](docs/設計書.md) | 仕組み、API、権限、セキュリティ、受入テスト |
 | [UI設計書](docs/UI設計書.md) | 配色、寸法、動きの決まり |
