@@ -9,6 +9,7 @@ export const DEFAULT_LIMITS = {
   channels: [{ max: 30, span: HOUR }, { max: 100, span: DAY }],
   invites: [{ max: 60, span: HOUR }],
   uploadsAtOnce: 3, // 1人が同時に送れるファイル
+  uploadIdle: MINUTE, // 何も届かない受信を打ち切るまでの時間
   hashesAtOnce: 2, // 同時に動かすパスワード計算。残りの作業用スレッドをファイルの読み書きに残す
   hashesWaiting: 100, // 計算の順番待ち(列ごと)
 };

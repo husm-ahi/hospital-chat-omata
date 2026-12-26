@@ -128,8 +128,9 @@ export class Router {
   #routes = [];
 
   // pathは '/api/channels/:id' の形。authは 'none' | 'user' | 'admin'。
-  add(method, routePath, auth, handler) {
-    this.#routes.push({ method, segments: routePath.split('/'), auth, handler });
+  // isLinkは、画面のリンクから直接開くもの。ログインが切れていたら、ログイン画面へ移す。
+  add(method, routePath, auth, handler, { isLink = false } = {}) {
+    this.#routes.push({ method, segments: routePath.split('/'), auth, handler, isLink });
   }
 
   // GETの経路はHEADにも応答する
@@ -156,6 +157,10 @@ export class Router {
 }
 
 // ---- 要求の処理 ----
+
+// リンクから開いたときだけ、ブラウザはtext/htmlを求める。画像、音声、fetchでは付かない。
+const openedAsPage = (req) =>
+  req.method === 'GET' && (req.headers.accept ?? '').toLowerCase().includes('text/html');
 
 // 画面が「自分は誰のつもりか」を送ってきたとき、セッションの持ち主と違えば何もさせない。
 // 共用の端末で、前の人の画面から次の人の名義で操作されるのを防ぐ。権限の確認ではない。
@@ -188,7 +193,13 @@ export function createHandler({ router, sessions, publicDir, log, isClosing }) {
     };
     const context = { req, res, query, params: route.params, session: null, user: null };
     if (route.auth !== 'none') {
-      context.session = authorize();
+      try {
+        context.session = authorize();
+      } catch (err) {
+        if (err.code !== 'unauthorized' || !route.isLink || !openedAsPage(req)) throw err;
+        sendJson(res, 303, undefined, { Location: '/#/login' });
+        return;
+      }
       context.user = context.session.user;
       entry.userId = context.user.id;
     }

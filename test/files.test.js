@@ -190,6 +190,63 @@ test('AT-44 画面内表示は安全な形式だけ', async (t) => {
   assert.match((await taro.get(`/api/files/${file.id}`)).headers.get('content-disposition'), /^attachment;/);
 });
 
+test('AT-92 ログインが切れた後にリンクから開くと、ログイン画面へ移る', async (t) => {
+  const { app, hanako, outsider, id } = await setup(t);
+  const data = crypto.randomBytes(100);
+  const { file } = (await hanako.upload(id, data, { type: 'image/png', name: '写真.png' })).body.message;
+  const page = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
+  const open = (client, url, headers, method = 'GET') => fetch(app.base + url, {
+    method, redirect: 'manual', headers: { ...(client ? { Cookie: client.cookie } : {}), ...headers },
+  });
+  // 日時だけを除いて、応答のすべてを比べる
+  const whole = async (res) => {
+    const { date, ...headers } = Object.fromEntries(res.headers);
+    return { status: res.status, headers, body: Buffer.from(await res.arrayBuffer()).toString('hex') };
+  };
+  const expired = app.client();
+  expired.cookie = 'sid=kireta';
+
+  const urls = [`/api/files/${file.id}`, `/api/files/${file.id}?inline=1`, `/api/files/${'0'.repeat(32)}`, '/api/files/x'];
+  for (const client of [null, expired]) {
+    const moved = [];
+    for (const url of urls) moved.push(await whole(await open(client, url, { Accept: page })));
+    assert.equal(moved[0].status, 303);
+    assert.equal(moved[0].headers.location, '/#/login');
+    assert.equal(moved[0].headers['cache-control'], 'no-store');
+    assert.equal(moved[0].body, '');
+    for (const other of moved) assert.deepEqual(other, moved[0]); // ファイルがあるかどうかを伝えない
+    for (const url of urls) {
+      for (const accept of ['image/avif,image/webp,image/*,*/*;q=0.8', '*/*', 'application/json']) {
+        const res = await open(client, url, { Accept: accept });
+        assert.equal(res.status, 401);
+        assert.equal((await res.json()).error.code, 'unauthorized');
+      }
+    }
+    for (const url of ['/api/me', '/api/channels', `/api/channels/${id}`, '/api/events', '/api/admin/users']) {
+      assert.equal((await open(client, url, { Accept: page })).status, 401, url);
+    }
+    assert.equal((await open(client, urls[0], { Accept: page }, 'HEAD')).status, 401);
+  }
+
+  // ログイン中は、Acceptによって何も変わらない
+  for (const [client, status] of [[hanako, 200], [outsider, 404]]) {
+    for (const url of urls.slice(0, 2)) {
+      for (const headers of [{}, { Range: 'bytes=10-19' }, { Range: 'bytes=200-' }, { 'If-None-Match': `"${file.id}"` }]) {
+        const usual = await whole(await open(client, url, { ...headers, Accept: '*/*' }));
+        assert.deepEqual(await whole(await open(client, url, { ...headers, Accept: page })), usual);
+        if (!Object.keys(headers).length) assert.equal(usual.status, status);
+        if (headers.Range === 'bytes=10-19' && status === 200) {
+          assert.equal(usual.status, 206);
+          assert.equal(usual.body, data.subarray(10, 20).toString('hex'));
+        }
+      }
+    }
+  }
+  // 別の人に替わっていたときは、これまでどおり
+  const changed = await open(hanako, urls[0], { Accept: page, 'X-User-Id': '999' });
+  assert.equal((await changed.json()).error.code, 'session_changed');
+});
+
 test('AT-45 送信の途中で切れたら、一時ファイルもメッセージも残らない', async (t) => {
   const { app, hanako, id } = await setup(t);
   const before = count(app, 'messages');

@@ -57,8 +57,9 @@ function contentDisposition(type, name) {
 // ---- 保存 ----
 
 export class Storage {
-  constructor(dataDir, maxBytes, log) {
+  constructor(dataDir, maxBytes, log, idleTime) {
     this.log = log;
+    this.idleTime = idleTime;
     this.filesDir = path.join(dataDir, 'files');
     this.tmpDir = path.join(dataDir, 'tmp');
     this.maxBytes = maxBytes;
@@ -85,20 +86,28 @@ export class Storage {
     const id = crypto.randomBytes(16).toString('hex');
     const tmpPath = path.join(this.tmpDir, `${id}.part`);
     let handle;
+    // 次のデータを待つ間だけ計る。電波が切れたまま止まった受信に、枠を使わせ続けない。
+    let idleTimer;
+    const startWaiting = () => { idleTimer = setTimeout(() => req.destroy(), this.idleTime); };
     try {
       handle = await fsp.open(tmpPath, 'wx', 0o600);
       let size = 0;
       try {
+        startWaiting();
         // destroyOnReturn: false … 上限超過で抜けても接続を残し、413を返せるようにする
         for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+          clearTimeout(idleTimer);
           size += chunk.length;
           if (size > this.maxBytes) throw this.tooLarge();
           await handle.appendFile(chunk);
           onWrite(size);
+          startWaiting();
         }
       } catch (err) {
         if (!req.complete && req.destroyed) throw new ClientAborted();
         throw err;
+      } finally {
+        clearTimeout(idleTimer);
       }
       if (!req.complete) throw new ClientAborted();
       await handle.sync();

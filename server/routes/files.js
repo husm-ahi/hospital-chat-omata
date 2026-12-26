@@ -42,5 +42,5 @@ export default function fileRoutes(router, { db, storage, chat, rates, uploads }
     if (!FILE_ID_RE.test(c.params.fileId)) throw notFound();
     const file = chat.getFile(c.params.fileId, c.user.id);
     await storage.send(c.req, c.res, file, c.query.get('inline') === '1');
-  });
+  }, { isLink: true });
 }

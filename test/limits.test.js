@@ -47,6 +47,7 @@ test('既定の上限が設計書どおりになっている', () => {
     channels: [{ max: 30, span: HOUR }, { max: 100, span: DAY }],
     invites: [{ max: 60, span: HOUR }],
     uploadsAtOnce: 3,
+    uploadIdle: MINUTE,
     hashesAtOnce: 2,
     hashesWaiting: 100,
   });

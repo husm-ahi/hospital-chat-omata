@@ -38,7 +38,7 @@ export async function createApp(config, options = {}) {
   const { report, guard } = createReporter(log, now);
 
   fs.mkdirSync(config.dataDir, { recursive: true });
-  const storage = new Storage(config.dataDir, config.maxUploadBytes, log);
+  const storage = new Storage(config.dataDir, config.maxUploadBytes, log, limits.uploadIdle);
   const db = openDb(path.join(config.dataDir, 'app.db'), guard);
   try {
     await ensureAdmin({ db, config, now, notice });

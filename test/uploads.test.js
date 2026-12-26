@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import { test } from 'node:test';
@@ -205,4 +206,50 @@ test('AT-88 受信中にログアウトするか、別の端末でパスワー�
     assert.equal(count(app, 'messages'), before);
     assert.deepEqual([filesIn(app, 'files'), filesIn(app, 'tmp')], [[], []]);
   }
+});
+
+test('AT-90 何も届かなくなった受信は打ち切り、枠と容量をすぐに戻す', { timeout: 15_000 }, async (t) => {
+  const idle = 1000;
+  const { app, hanako, id } = await setup(t, {
+    config: { dailyUploadBytes: 1000 }, options: { limits: { uploadIdle: idle } },
+  });
+  const before = count(app, 'messages');
+  // 1バイトも届かないものと、途中で止まるもの
+  for (const sent of [0, 100]) {
+    const started = performance.now();
+    const stalled = Array.from({ length: 3 }, () => slowUpload(app, hanako, id, 300));
+    const cut = stalled.map(({ request }) => new Promise((resolve) => { request.on('close', resolve); }));
+    if (sent) for (const { request } of stalled) request.write(Buffer.alloc(sent));
+    await receiving(app, 3);
+    expectError(await hanako.upload(id, 'x'), 429, 'too_many_uploads');
+    assert.ok(performance.now() - started < idle);
+
+    await Promise.all(cut); // 応答はなく、接続が切れる
+    assert.ok(performance.now() - started >= idle - 20);
+    await receiving(app, 0);
+    assert.equal(count(app, 'messages'), before);
+    assert.deepEqual(filesIn(app, 'files'), []);
+  }
+  // 止まった分は24時間の合計に数えない。ちょうどまで送れる
+  assert.equal((await hanako.upload(id, Buffer.alloc(1000))).status, 201);
+  assert.ok(!app.logs.some((e) => e.level === 'error'));
+  assert.equal(app.logs.filter((e) => e.status === 499).length, 6);
+});
+
+test('AT-91 遅くても届き続けている送信は、合計の時間が長くても成功する', { timeout: 15_000 }, async (t) => {
+  const idle = 400;
+  const { hanako, taro, app, id } = await setup(t, { options: { limits: { uploadIdle: idle } } });
+  const data = crypto.randomBytes(1000);
+  const started = performance.now();
+  const { request, response } = slowUpload(app, hanako, id, data.length);
+  for (let i = 0; i < 10; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    request.write(data.subarray(i * 100, (i + 1) * 100));
+  }
+  request.end();
+  const { status, body, text } = await response;
+  assert.equal(status, 201, text);
+  assert.ok(performance.now() - started > idle * 2);
+  const got = await taro.request('GET', `/api/files/${body.message.file.id}`, { raw: true });
+  assert.deepEqual(got.bytes, data);
 });
