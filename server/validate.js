@@ -35,7 +35,12 @@ export function parseLoginId(value) {
   return value.toLowerCase();
 }
 
+// 正規化は長い文字列ほど重いので、その前に長さで断る。128文字のパスワードは必ず収まる。
+const PASSWORD_UNITS = 1024;
+export const isTooLongPassword = (value) => value.length > PASSWORD_UNITS;
+
 export function isValidPassword(value) {
+  if (isTooLongPassword(value)) return false;
   const n = countChars(value.normalize('NFC'));
   return n >= 8 && n <= 128;
 }

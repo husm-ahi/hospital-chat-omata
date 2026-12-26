@@ -1,25 +1,30 @@
 import assert from 'node:assert/strict';
 import { JSDOM, VirtualConsole } from 'jsdom';
+import { keepCookies } from '../test/helpers.js';
 
 // jsdomで画面を開く。実際のサーバにHTTPで接続し、fetchとCookieだけを橋渡しする。
-export async function openBrowser(t, base) {
+// sharingを渡すと、その画面と同じブラウザの別の画面として開く(Cookieを共有する)。
+export async function openBrowser(t, base, { sharing } = {}) {
   const errors = [];
   const virtualConsole = new VirtualConsole();
   virtualConsole.on('jsdomError', (err) => errors.push(err.message));
   virtualConsole.on('error', (...args) => errors.push(args.join(' ')));
 
-  const browser = { cookie: '', offline: false, dropResponse: false, requests: [], sources: [] };
+  const jar = sharing?.jar ?? { cookie: '', device: '' };
+  const browser = {
+    jar, get cookie() { return jar.cookie; }, offline: false, dropResponse: false, requests: [], sources: [],
+  };
 
   async function bridgedFetch(url, init = {}) {
     if (browser.offline) throw new TypeError('Failed to fetch');
     const headers = { ...init.headers };
-    if (browser.cookie) headers.Cookie = browser.cookie;
+    const cookies = [jar.cookie, jar.device].filter(Boolean);
+    if (cookies.length) headers.Cookie = cookies.join('; ');
     let { body } = init;
     if (body instanceof browser.window.Blob) body = await readBlob(browser.window, body);
-    browser.requests.push({ method: init.method ?? 'GET', url, body });
+    browser.requests.push({ method: init.method ?? 'GET', url, body, headers });
     const res = await fetch(new URL(url, base), { method: init.method, headers, body });
-    const setCookie = res.headers.get('set-cookie');
-    if (setCookie) browser.cookie = setCookie.split(';')[0];
+    keepCookies(jar, res);
     if (browser.dropResponse && init.method === 'POST') {
       await res.arrayBuffer();
       throw new TypeError('Failed to fetch'); // サーバには届いたが、応答が戻らなかった

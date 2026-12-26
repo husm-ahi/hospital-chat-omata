@@ -63,7 +63,11 @@ CREATE TABLE files (
 ) STRICT;
 `;
 
-export function openDb(file) {
+// 1.0のDBにも足す索引。版は上げないので、前の版のアプリでも同じDBを開ける。
+const ADDED_INDEX = 'CREATE INDEX IF NOT EXISTS files_created ON files(created_at)';
+
+// guardは、失敗しても記録だけして続ける関数(report.js)
+export function openDb(file, guard = (event, run) => run()) {
   const raw = new DatabaseSync(file);
   raw.exec('PRAGMA busy_timeout = 5000');
   raw.exec('PRAGMA journal_mode = WAL');
@@ -116,8 +120,7 @@ export function openDb(file) {
     raw.close();
     throw new Error(`データベースの版(${version})に対応していません。`);
   }
+  // 作れなくても遅くなるだけなので、起動は続ける
+  guard('index_failed', () => raw.exec(ADDED_INDEX));
   return db;
 }
-
-export const isDiskFull = (err) =>
-  err?.code === 'ENOSPC' || err?.code === 'EDQUOT' || err?.errcode === 13; // 13 = SQLITE_FULL

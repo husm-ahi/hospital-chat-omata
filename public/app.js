@@ -395,6 +395,10 @@
     }
   }
 
+  const NOTICES = {
+    session_changed: '別の人がログインしたため、この画面を閉じました。もう一度ログインしてください',
+  };
+
   async function request(method, url, options = {}) {
     const user = me;
     let response;
@@ -402,7 +406,12 @@
     try {
       response = await fetch(url, {
         method, credentials: 'same-origin', ...options,
-        headers: { ...options.headers, ...(method === 'GET' ? {} : { 'X-Requested-With': 'innai-chat' }) },
+        headers: {
+          ...options.headers,
+          ...(method === 'GET' ? {} : { 'X-Requested-With': 'innai-chat' }),
+          // この画面が誰のものかを伝える。同じブラウザで別の人がログインしていたら、サーバが断る。
+          ...(user ? { 'X-User-Id': String(user.id) } : {}),
+        },
       });
       if (response.status !== 204) data = await response.json();
     } catch {
@@ -411,7 +420,7 @@
       }
     }
     if (response.ok) return data;
-    if (response.status === 401 && user && me === user) sessionExpired();
+    if (response.status === 401 && user && me === user) sessionExpired(data?.error?.code);
     throw new ApiError(response.status, data?.error?.message ?? 'サーバーで問題が起きました。時間をおいてもう一度お試しください。');
   }
 
@@ -420,11 +429,11 @@
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(json),
   });
 
-  function sessionExpired() {
+  function sessionExpired(code) {
     me = null;
     stopEvents();
     closeBoard?.();
-    notice = 'もう一度ログインしてください';
+    notice = Object.hasOwn(NOTICES, code) ? NOTICES[code] : 'もう一度ログインしてください';
     go('/login', '');
   }
 
@@ -436,7 +445,7 @@
   function startEvents() {
     stopEvents();
     if (typeof EventSource !== 'function') return; // 30秒ごとの更新だけで動く
-    const current = new EventSource('/api/events');
+    const current = new EventSource(`/api/events?user=${me.id}`);
     source = current;
     // つながるまでの間に変わった分を取り直す
     current.addEventListener('open', refreshView);
@@ -482,9 +491,25 @@
     refreshView();
   }
 
+  // 画面が戻ったときに、まだ自分のセッションかを確かめる。取り直しをしない画面でも、
+  // 前の人の表示を残さないようにするため。違えばrequestがログイン画面へ移す。
+  let confirming = null;
+  function confirmSession() {
+    if (!me) return;
+    confirming ??= get('/api/me').catch(() => {}).finally(() => { confirming = null; });
+  }
+
   function onVisibilityChange() {
-    if (isHidden()) wasHidden = true;
-    else refreshView();
+    if (isHidden()) {
+      wasHidden = true;
+      return;
+    }
+    confirmSession();
+    refreshView();
+  }
+
+  function onPageShow(event) {
+    if (event.persisted) confirmSession(); // 履歴から、前の表示のまま復元された
   }
 
   // ---------------------------------------------------------------- 画面の切り替え
@@ -518,7 +543,8 @@
       '/settings': settingsView,
       '/admin': me?.role === 'admin' ? adminView : null,
     };
-    const build = channel ? (channel[2] ? membersView : channelView) : views[path];
+    const named = Object.hasOwn(views, path) ? views[path] : null; // #__proto__ などを引かない
+    const build = channel ? (channel[2] ? membersView : channelView) : named;
     if (!build) return go('/channels', forcedEntering);
 
     const depth = depthOf(path);
@@ -735,7 +761,7 @@
         last.textContent = channel.lastMessage ? excerpt(channel.lastMessage) : '';
         time.textContent = shortTime(channel.lastMessage?.createdAt ?? channel.createdAt);
         badge.textContent = count > 99 ? '99+' : String(count);
-        badge.setAttribute('aria-label', `未読${count}件`);
+        badge.setAttribute('aria-label', count >= 100 ? '未読100件以上' : `未読${count}件`); // 一覧の件数は100で止まる
         if (count === 0) badge.remove();
         else if (badge.parentNode !== side) side.append(badge);
         if (lively && unread !== null && count > unread) replay(badge, 'bump');
@@ -1213,17 +1239,22 @@
         markRead();
       }
     }
+    // 指を離したことは、触れ始めた要素に届く。その要素が途中で画面から外れても(画像の失敗など)
+    // 受け取れるよう、要素のほうで待つ。数えるのは、会話の中で触れ始めた指だけ。
+    const touched = new WeakSet(); // 指が触れ始めた要素
+    function onTouchEnd(event) {
+      if ([...event.touches].some(({ target }) => touched.has(target))) return;
+      touching = false;
+      waitForSettle();
+    }
     // pointercancelは、触れたままでもスクロールが始まると来るので使わない
     const listeners = {
-      touchstart: () => {
+      touchstart: ({ target }) => {
         touching = true;
         clearTimeout(settleTimer);
         beginOperation();
-      },
-      touchend: (event) => {
-        if (event.touches?.length) return;
-        touching = false;
-        waitForSettle();
+        touched.add(target);
+        for (const type of ['touchend', 'touchcancel']) target.addEventListener(type, onTouchEnd);
       },
       wheel: () => {
         beginOperation();
@@ -1235,7 +1266,6 @@
         if (!touching) waitForSettle();
       },
     };
-    listeners.touchcancel = listeners.touchend;
     for (const [type, listener] of Object.entries(listeners)) log.addEventListener(type, listener, { passive: true });
 
     // 入力欄が伸びたときなどに、一番下を見ていたらそのまま下に保つ
@@ -1802,6 +1832,7 @@
   window.addEventListener('popstate', () => closeViewer?.());
   window.addEventListener('online', onOnline);
   document.addEventListener('visibilitychange', onVisibilityChange);
+  window.addEventListener('pageshow', onPageShow);
   setInterval(refreshView, POLL_INTERVAL);
 
   show((ctx) => {

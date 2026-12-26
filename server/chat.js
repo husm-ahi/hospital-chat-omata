@@ -2,12 +2,13 @@
 import { HttpError, notFound } from './errors.js';
 import { inlineKind } from './storage.js';
 
-const MESSAGE_SELECT = `
-  SELECT m.id, m.channel_id, m.kind, m.body, m.created_at, m.user_id, u.display_name,
+const messageSelect = (body) => `
+  SELECT m.id, m.channel_id, m.kind, ${body} AS body, m.created_at, m.user_id, u.display_name,
          f.id AS file_id, f.original_name, f.mime, f.size
     FROM messages m
     JOIN users u ON u.id = m.user_id
     LEFT JOIN files f ON f.message_id = m.id`;
+const MESSAGE_SELECT = messageSelect('m.body');
 
 const toMessage = (row) => ({
   id: row.id,
@@ -25,18 +26,23 @@ const toMessage = (row) => ({
   },
 });
 
-function titleOf(name, others) {
+const TITLE_NAMES = 3; // 名前のないチャンネルの題名に並べる人数
+const ROW_UNREAD = 100; // 一覧で数える未読の上限。これは「100件以上」を表す
+const ROW_BODY = 200; // 一覧に載せる本文の長さ
+
+// namesは自分以外の参加者の名前(先頭のTITLE_NAMES人がいればよい)、countはその全体の人数
+function titleOf(name, names, count) {
   if (name !== '') return name;
-  const names = others.map((m) => m.displayName);
-  if (names.length <= 3) return names.join('、');
-  return `${names.slice(0, 3).join('、')} ほか${names.length - 3}人`;
+  const shown = names.slice(0, TITLE_NAMES).join('、');
+  return count > TITLE_NAMES ? `${shown} ほか${count - TITLE_NAMES}人` : shown;
 }
 
 export class Chat {
-  constructor({ db, now, events }) {
+  constructor({ db, now, events, rates }) {
     this.db = db;
     this.now = now;
     this.events = events;
+    this.rates = rates;
   }
 
   // 参加していなければ、チャンネルが存在しない場合と同じ404にする
@@ -55,11 +61,41 @@ export class Chat {
 
   // ---- チャンネル ----
 
+  // 一覧用の軽い形(ChannelRow)。数が多くても遅くならないよう、参加者を含めず、まとめて取り出す。
   listChannels(userId) {
+    const others = 'FROM channel_members o WHERE o.channel_id = c.id AND o.user_id <> me.user_id';
+    const channels = this.db.all(
+      `SELECT c.id, c.name, c.created_at,
+              CASE WHEN c.name = '' THEN (SELECT count(*) ${others}) END AS other_count,
+              CASE WHEN c.name = '' THEN (
+                SELECT json_group_array(display_name) FROM (
+                  SELECT (SELECT display_name FROM users WHERE id = o.user_id) AS display_name ${others}
+                   ORDER BY o.joined_at, o.rowid LIMIT ${TITLE_NAMES})
+              ) END AS other_names,
+              (SELECT count(*) FROM (
+                SELECT 1 FROM messages m
+                 WHERE m.channel_id = c.id AND m.id > me.last_read_message_id
+                   AND m.user_id <> me.user_id AND m.kind <> 'system' LIMIT ${ROW_UNREAD})) AS unread
+         FROM channel_members me JOIN channels c ON c.id = me.channel_id
+        WHERE me.user_id = ?`,
+      userId,
+    );
+    const lastMessages = new Map(this.db.all(
+      `${messageSelect(`substr(m.body, 1, ${ROW_BODY})`)}
+        WHERE m.id IN (SELECT (SELECT max(id) FROM messages WHERE channel_id = me.channel_id)
+                         FROM channel_members me WHERE me.user_id = ?)`,
+      userId,
+    ).map((row) => [row.channel_id, toMessage(row)]));
     const time = (c) => c.lastMessage?.createdAt ?? c.createdAt;
-    return this.db
-      .all('SELECT channel_id AS id FROM channel_members WHERE user_id = ?', userId)
-      .map((row) => this.getChannel(row.id, userId))
+    return channels
+      .map((row) => ({
+        id: row.id,
+        name: row.name,
+        title: titleOf(row.name, JSON.parse(row.other_names ?? '[]'), row.other_count),
+        unreadCount: row.unread,
+        lastMessage: lastMessages.get(row.id) ?? null,
+        createdAt: row.created_at,
+      }))
       .sort((a, b) => time(b) - time(a) || (b.lastMessage?.id ?? 0) - (a.lastMessage?.id ?? 0));
   }
 
@@ -81,10 +117,11 @@ export class Chat {
     const last = this.db.get(
       `${MESSAGE_SELECT} WHERE m.channel_id = ? ORDER BY m.id DESC LIMIT 1`, channelId,
     );
+    const others = members.filter((m) => m.id !== userId).map((m) => m.displayName);
     return {
       id: channel.id,
       name: channel.name,
-      title: titleOf(channel.name, members.filter((m) => m.id !== userId)),
+      title: titleOf(channel.name, others, others.length),
       members,
       unreadCount,
       lastMessage: last ? toMessage(last) : null,
@@ -95,6 +132,7 @@ export class Chat {
   createChannel(user, name, memberIds) {
     const channelId = this.db.tx(() => {
       const names = this.#requireApproved(memberIds);
+      this.rates.channels.check(user.id);
       const time = this.now();
       const { lastInsertRowid } = this.db.run(
         'INSERT INTO channels (name, created_by, created_at) VALUES (?, ?, ?)', name, user.id, time,
@@ -105,6 +143,7 @@ export class Chat {
       this.#insertMessage(id, user.id, 'system', `${user.displayName}さんがチャンネルを作成しました`, null);
       return id;
     });
+    this.rates.channels.count(user.id);
     this.events.notify(this.memberIds(channelId), 'channels', {});
     return this.getChannel(channelId, user.id);
   }
@@ -114,6 +153,7 @@ export class Chat {
       const current = new Set(this.memberIds(channelId));
       const names = this.#requireApproved(userIds.filter((id) => !current.has(id)));
       if (!names.size) return false;
+      this.rates.invites.check(user.id);
       // 参加前の投稿をすべて未読にしないよう、直前まで読んだことにする
       const lastId = this.#lastMessageId(channelId);
       const time = this.now();
@@ -122,7 +162,10 @@ export class Chat {
       this.#insertMessage(channelId, user.id, 'system', `${user.displayName}さんが${invited}を招待しました`, null);
       return true;
     });
-    if (added) this.events.notify(this.memberIds(channelId), 'channels', {});
+    if (added) {
+      this.rates.invites.count(user.id);
+      this.events.notify(this.memberIds(channelId), 'channels', {});
+    }
     return this.getChannel(channelId, user.id);
   }
 
@@ -152,28 +195,37 @@ export class Chat {
     return { messages, hasMore };
   }
 
+  // 電波の悪い人の再送を止めないよう、頻度は新しい投稿だけで確かめて数える
   postText(user, channelId, body, clientKey) {
-    return this.#post(user, channelId, 'text', body, clientKey);
+    const result = this.#post(user, channelId, 'text', body, clientKey, {
+      beforeInsert: () => this.rates.posts.check(user.id),
+    });
+    if (result.created) this.rates.posts.count(user.id);
+    return result;
   }
 
+  // 頻度は、受信を始める前に呼び出し側で確かめて数えておく
   postFile(user, channelId, file, clientKey) {
-    return this.#post(user, channelId, 'file', '', clientKey, (messageId) => {
-      this.db.run(
-        `INSERT INTO files (id, message_id, original_name, mime, size, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        file.id, messageId, file.name, file.mime, file.size, this.now(),
-      );
+    return this.#post(user, channelId, 'file', '', clientKey, {
+      afterInsert: (messageId) => {
+        this.db.run(
+          `INSERT INTO files (id, message_id, original_name, mime, size, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          file.id, messageId, file.name, file.mime, file.size, this.now(),
+        );
+      },
     });
   }
 
   // 戻り値: { created, message }。同じclientKeyの再送なら既存のものを返す。
-  #post(user, channelId, kind, body, clientKey, afterInsert) {
+  #post(user, channelId, kind, body, clientKey, { beforeInsert, afterInsert }) {
     const { created, id } = this.db.tx(() => {
       const existing = this.db.get(
         'SELECT id FROM messages WHERE channel_id = ? AND user_id = ? AND client_key = ?',
         channelId, user.id, clientKey,
       );
       if (existing) return { created: false, id: existing.id };
+      beforeInsert?.();
       const messageId = this.#insertMessage(channelId, user.id, kind, body, clientKey);
       afterInsert?.(messageId);
       this.#advanceRead(channelId, user.id, messageId);

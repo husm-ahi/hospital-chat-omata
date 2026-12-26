@@ -96,7 +96,7 @@ test('AT-17 再起動しても管理者は増えず、ADMIN_PASSWORDを変えて
   await second.stop();
 });
 
-test('AT-17 誤った設定では、理由を日本語で1行出して終了コード1で終わる', async (t) => {
+test('AT-17・AT-89 誤った設定では、理由を日本語で1行出して終了コード1で終わる', async (t) => {
   for (const [name, value] of [
     ['ADMIN_PASSWORD', 'short'],
     ['ADMIN_PASSWORD', 'x'.repeat(129)],
@@ -106,6 +106,12 @@ test('AT-17 誤った設定では、理由を日本語で1行出して終了コ�
     ['MAX_UPLOAD_MB', '0'],
     ['MAX_UPLOAD_MB', '2049'],
     ['MAX_UPLOAD_MB', '1.5'],
+    ['DAILY_UPLOAD_MB', '0'],
+    ['DAILY_UPLOAD_MB', '1000001'],
+    ['DAILY_UPLOAD_MB', '99'], // MAX_UPLOAD_MB(既定100)より小さい
+    ['MIN_FREE_MB', '-1'],
+    ['MIN_FREE_MB', '1000001'],
+    ['MIN_FREE_MB', 'x'],
   ]) {
     const proc = await run(t, { DATA_DIR: dataDir(t), [name]: value });
     assert.equal(proc.code, 1, `${name}=${value}`);

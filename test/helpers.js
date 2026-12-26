@@ -9,6 +9,9 @@ import { loadConfig } from '../server/config.js';
 export const ADMIN_PASSWORD = 'test-admin-pass';
 export const PASSWORD = 'test-user-pass';
 
+// 投稿の頻度の上限(1分に60回)を確かめるのではなく、投稿を溜めたいだけのテスト用
+export const MANY_POSTS = { limits: { posts: [{ max: 10_000, span: 60_000 }] } };
+
 export const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'innai-test-'));
 export const newKey = () => crypto.randomBytes(16).toString('hex');
 export const sha256 = (data) => crypto.createHash('sha256').update(data).digest('hex');
@@ -46,17 +49,28 @@ export async function startApp(t, { env = {}, config = {}, dir = tempDir(), opti
   };
 }
 
+// 応答のCookieを覚える。cookieはログイン中を表すsid、deviceは使い慣れた端末の印。
+export function keepCookies(holder, res) {
+  for (const header of res.headers.getSetCookie()) {
+    const [pair] = header.split(';');
+    if (pair.startsWith('sid=')) holder.cookie = pair;
+    if (pair.startsWith('device=')) holder.device = pair;
+  }
+}
+
 export class Client {
-  constructor(base, cookie = '') {
+  constructor(base, cookie = '', device = '') {
     this.base = base;
     this.cookie = cookie;
+    this.device = device;
   }
 
   // 応答を { status, headers, body, text } にして返す
   async request(method, url, { json, body, headers = {}, csrf = true, raw = false } = {}) {
     const init = { method, headers: { ...headers } };
     if (csrf) init.headers['X-Requested-With'] = 'innai-chat';
-    if (this.cookie) init.headers.Cookie = this.cookie;
+    const cookies = [this.cookie, this.device].filter(Boolean);
+    if (cookies.length) init.headers.Cookie = cookies.join('; ');
     if (json !== undefined) {
       init.headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(json);
@@ -65,8 +79,7 @@ export class Client {
       if (body instanceof ReadableStream) init.duplex = 'half';
     }
     const res = await fetch(this.base + url, init);
-    const setCookie = res.headers.get('set-cookie');
-    if (setCookie) this.cookie = setCookie.split(';')[0];
+    keepCookies(this, res);
     const bytes = Buffer.from(await res.arrayBuffer());
     if (raw) return { status: res.status, headers: res.headers, bytes };
     const text = bytes.toString();

@@ -1,11 +1,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ClientAborted, HttpError, notFound, unauthorized } from './errors.js';
-import { isDiskFull } from './db.js';
+import { ClientAborted, HttpError, isDiskFull, notFound, storageFull, unauthorized } from './errors.js';
 
 const JSON_LIMIT = 64 * 1024;
 const DRAIN_TIME = 5000;
+const LOGGED_PATH = 200; // ログに残すパスの文字数
 
 const BASE_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
@@ -157,11 +157,20 @@ export class Router {
 
 // ---- 要求の処理 ----
 
+// 画面が「自分は誰のつもりか」を送ってきたとき、セッションの持ち主と違えば何もさせない。
+// 共用の端末で、前の人の画面から次の人の名義で操作されるのを防ぐ。権限の確認ではない。
+export function requireSameUser(claimed, user) {
+  if (claimed === undefined || claimed === null || claimed === String(user.id)) return;
+  throw new HttpError(
+    401, 'session_changed', '別の人がログインしたため、この画面を閉じました。もう一度ログインしてください。',
+  );
+}
+
 export function createHandler({ router, sessions, publicDir, log, isClosing }) {
   const staticFiles = loadStatic(publicDir);
 
   async function handleApi(req, res, pathname, query, entry) {
-    // 判定の順序は設計書5.7: CSRF → ログイン → 管理者 → (以降は各処理)
+    // 判定の順序は設計書5.7: CSRF → ログインと利用者の照合 → 管理者 → (以降は各処理)
     const isUpdate = req.method !== 'GET' && req.method !== 'HEAD';
     if (isUpdate && req.headers['x-requested-with'] !== 'innai-chat') {
       throw new HttpError(403, 'csrf', '画面を読み込み直してから、もう一度お試しください。');
@@ -171,6 +180,7 @@ export function createHandler({ router, sessions, publicDir, log, isClosing }) {
     const authorize = () => {
       const session = sessions.fromRequest(req);
       if (!session) throw unauthorized();
+      requireSameUser(req.headers['x-user-id'], session.user);
       if (route.auth === 'admin' && session.user.role !== 'admin') {
         throw new HttpError(403, 'forbidden', '管理者だけが使える機能です。');
       }
@@ -202,7 +212,7 @@ export function createHandler({ router, sessions, publicDir, log, isClosing }) {
     let error = err;
     if (!(err instanceof HttpError)) {
       if (isDiskFull(err)) {
-        error = new HttpError(507, 'storage_full', 'サーバーの空き容量が足りません。管理者に連絡してください。');
+        error = storageFull();
       } else {
         error = new HttpError(500, 'internal', 'サーバーで問題が起きました。時間をおいてもう一度お試しください。');
       }
@@ -215,7 +225,10 @@ export function createHandler({ router, sessions, publicDir, log, isClosing }) {
   return async function handle(req, res) {
     const started = performance.now();
     const [pathname, ...rest] = req.url.split('?');
-    const entry = { path: pathname, userId: null };
+    const entry = {
+      path: pathname.length > LOGGED_PATH ? `${pathname.slice(0, LOGGED_PATH)}…` : pathname,
+      userId: null,
+    };
 
     for (const [name, value] of Object.entries(BASE_HEADERS)) res.setHeader(name, value);
     if (isClosing()) res.setHeader('Connection', 'close');

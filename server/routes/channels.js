@@ -1,4 +1,4 @@
-import { parseId } from '../http.js';
+import { parseId, requireSameUser } from '../http.js';
 import {
   invalid, isId, parseChannelName, parseClientKey, parseMessageBody, parseQueryInt, parseUserIds,
 } from '../validate.js';
@@ -61,6 +61,7 @@ export default function channelRoutes(router, { chat, events }) {
   });
 
   router.add('GET', '/api/events', 'user', (c) => {
+    requireSameUser(c.query.get('user'), c.user); // SSEにはヘッダを付けられない
     if (c.req.method === 'HEAD') return { status: 200 };
     events.connect(c.res, c.session);
   });

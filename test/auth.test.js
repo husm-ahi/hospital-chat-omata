@@ -258,22 +258,27 @@ test('AT-09 パスワード変更', async (t) => {
   expectError(await change(PASSWORD, 'short'), 400, 'invalid_input');
   assert.equal((await elsewhere.get('/api/me')).status, 200);
 
-  assert.equal((await change(PASSWORD, 'brand-new-pass')).status, 204);
+  const oldMark = here.device;
+  const changed = await change(PASSWORD, 'brand-new-pass');
+  assert.equal(changed.status, 204);
+  assert.match(changed.headers.get('set-cookie'), /^device=/); // 新しい印が渡る
+  assert.notEqual(here.device, oldMark);
   expectError(await app.client().login('hanako'), 401, 'invalid_credentials');
   assert.equal((await app.client().login('hanako', 'brand-new-pass')).status, 200);
   expectError(await elsewhere.get('/api/me'), 401, 'unauthorized');
   assert.equal((await here.get('/api/me')).status, 200);
 });
 
-test('AT-09 パスワード変更の失敗もログイン制限の回数に含める', async (t) => {
+test('AT-09 パスワード変更の失敗は、ログインとは別の枠で数える', async (t) => {
   const app = await startApp(t);
   const admin = await loginAdmin(app);
   const user = await addUser(app, admin, 'hanako');
   const body = { currentPassword: 'wrong-password', newPassword: 'brand-new-pass' };
-  for (let i = 0; i < 5; i++) expectError(await user.post('/api/me/password', body), 403, 'wrong_password');
-  for (let i = 0; i < 5; i++) expectError(await app.client().login('hanako', 'wrong-password'), 401, 'invalid_credentials');
+  for (let i = 0; i < 10; i++) expectError(await user.post('/api/me/password', body), 403, 'wrong_password');
   expectError(await user.post('/api/me/password', { ...body, currentPassword: PASSWORD }), 429, 'too_many_attempts');
-  expectError(await app.client().login('hanako'), 429, 'too_many_attempts');
+  assert.equal((await app.client().login('hanako')).status, 200);
+  app.advance(61_000);
+  assert.equal((await user.post('/api/me/password', { ...body, currentPassword: PASSWORD })).status, 204);
 });
 
 test('AT-08 期限切れのセッションの行は起動時に消える', async (t) => {

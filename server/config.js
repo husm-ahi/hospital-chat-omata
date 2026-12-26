@@ -1,6 +1,8 @@
 import path from 'node:path';
 import { LOGIN_ID_RE, isValidPassword } from './validate.js';
 
+const MB = 1024 * 1024;
+
 // 起動を止めるべき設定の誤り。messageをそのまま利用者に見せる。
 export class ConfigError extends Error {}
 
@@ -25,11 +27,18 @@ export function loadConfig(env) {
   if (adminPassword !== null && !isValidPassword(adminPassword)) {
     throw new ConfigError('設定エラー: ADMIN_PASSWORD は8〜128文字で指定してください。');
   }
+  const maxUploadMb = intSetting(env, 'MAX_UPLOAD_MB', 100, 1, 2048);
+  const dailyUploadMb = intSetting(env, 'DAILY_UPLOAD_MB', 2048, 1, 1_000_000);
+  if (dailyUploadMb < maxUploadMb) {
+    throw new ConfigError(`設定エラー: DAILY_UPLOAD_MB は MAX_UPLOAD_MB(${maxUploadMb})以上にしてください。`);
+  }
   return {
     port: intSetting(env, 'PORT', 8080, 0, 65535),
     dataDir: path.resolve(env.DATA_DIR || './data'),
     adminLoginId: adminLoginId.toLowerCase(),
     adminPassword,
-    maxUploadBytes: intSetting(env, 'MAX_UPLOAD_MB', 100, 1, 2048) * 1024 * 1024,
+    maxUploadBytes: maxUploadMb * MB,
+    dailyUploadBytes: dailyUploadMb * MB,
+    minFreeBytes: intSetting(env, 'MIN_FREE_MB', 1024, 0, 1_000_000) * MB,
   };
 }

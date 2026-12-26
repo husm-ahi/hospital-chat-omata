@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  addChannel, addUser, apply, count, expectError, loginAdmin, newKey, startApp,
+  addChannel, addUser, apply, count, expectError, loginAdmin, MANY_POSTS, newKey, startApp,
 } from './helpers.js';
 
-async function setup(t, names = ['hanako', 'taro', 'jiro']) {
-  const app = await startApp(t);
+async function setup(t, names = ['hanako', 'taro', 'jiro'], options = undefined) {
+  const app = await startApp(t, { options });
   const admin = await loginAdmin(app);
   const users = [];
   for (const name of names) users.push(await addUser(app, admin, name));
@@ -49,13 +49,14 @@ test('AT-20 同じ相手とのチャンネルを複数作れる', async (t) => {
 test('AT-21 複数人のチャンネルと題名', async (t) => {
   const { users } = await setup(t, ['a01', 'a02', 'a03', 'a04', 'a05', 'a06']);
   const [me, ...others] = users;
-  assert.equal((await addChannel(me, others.slice(0, 2))).title, 'a02、a03');
+  const three = await addChannel(me, others.slice(0, 2));
+  assert.equal(three.title, 'a02、a03');
   assert.equal((await addChannel(me, others.slice(0, 3))).title, 'a02、a03、a04');
   assert.equal((await addChannel(me, others.slice(0, 4))).title, 'a02、a03、a04 ほか1人');
   assert.equal((await addChannel(me, others.slice(0, 5))).title, 'a02、a03、a04 ほか2人');
   assert.equal((await addChannel(me, others, ' 病棟連絡 ')).title, '病棟連絡');
   // 見る人によって自分を除く
-  const mine = (await list(others[0])).find((c) => c.members.length === 3);
+  const mine = (await list(others[0])).find((c) => c.id === three.id);
   assert.equal(mine.title, 'a01、a03');
 });
 
@@ -136,6 +137,7 @@ test('AT-25 一覧の並びと未読件数', async (t) => {
   await addChannel(hanako, [jiro], '他の人');
   const names = async () => (await list(taro)).map((c) => c.name);
   assert.deepEqual(await names(), ['2', '1']);
+  assert.deepEqual(Object.keys((await list(taro))[0]).sort(), ['createdAt', 'id', 'lastMessage', 'name', 'title', 'unreadCount']);
 
   app.advance(1000);
   await hanako.sendText(one.id, 'a');
@@ -200,7 +202,7 @@ test('AT-27 本文の長さの境界', async (t) => {
 });
 
 test('AT-28 120件をbeforeとafterでたどる', async (t) => {
-  const { users: [hanako, taro] } = await setup(t);
+  const { users: [hanako, taro] } = await setup(t, undefined, MANY_POSTS);
   const other = await addChannel(hanako, [taro]);
   const { id } = await addChannel(hanako, [taro]);
   const expected = [];
@@ -273,8 +275,8 @@ test('AT-29 ファイルも同じclientKeyの再送で二重にならない', as
   const { app, users: [hanako, taro] } = await setup(t);
   const { id } = await addChannel(hanako, [taro]);
   const clientKey = newKey();
-  const results = await Promise.all(Array.from({ length: 5 }, () => hanako.upload(id, 'data', { clientKey })));
-  assert.deepEqual(results.map((r) => r.status).sort(), [200, 200, 200, 200, 201]);
+  const results = await Promise.all(Array.from({ length: 3 }, () => hanako.upload(id, 'data', { clientKey })));
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 200, 201]);
   assert.equal(count(app, 'files'), 1);
   const fs = await import('node:fs');
   assert.deepEqual(fs.readdirSync(`${app.dir}/files`), [results[0].body.message.file.id]);

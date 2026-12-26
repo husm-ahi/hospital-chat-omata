@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  addChannel, addUser, ADMIN_PASSWORD, apply, count, PASSWORD, startApp, loginAdmin, waitFor,
+  addChannel, addUser, ADMIN_PASSWORD, apply, count, MANY_POSTS, PASSWORD, startApp, loginAdmin, waitFor,
 } from '../test/helpers.js';
 import { openBrowser } from './browser.js';
 import { measureLog, measureOnOpen, openScene, pause, recordAnimate, setReducedMotion, stackItems } from './scene.js';
@@ -170,7 +170,7 @@ test('UT-10 UT-37 指が触れている間は並びを変えず、clickを待っ
 });
 
 test('UT-11 その場で届いた3件までに動きが付き、4件以上や過去の分には付かない', async (t) => {
-  const s = await openScene(t);
+  const s = await openScene(t, { options: MANY_POSTS });
   for (let i = 0; i < 60; i++) await s.user.sendText(s.id, `古い${i}`);
   await s.enter();
   await s.openChannel();
@@ -353,6 +353,53 @@ test('UT-36 操作している間は新着で動かさず、終わってから�
   await browser.see('新着');
 });
 
+test('UT-36 触れている画像が失敗の表示に変わっても、離せば新着を追いかける', async (t) => {
+  const { user, id, signal, browser, state, arrive, jump } = await openMeasured(t);
+  const { document, window } = browser;
+  await user.upload(id, 'x', { name: '写真.png', type: 'image/png' });
+  signal();
+  const image = await browser.until(() => document.querySelector('.bubble img'), '画像');
+  state.scroll(state.bottom());
+  const settled = () => pause(220);
+  const follows = async () => {
+    await settled();
+    state.scroll(state.bottom());
+    await arrive('続き');
+    assert.equal(jump.hidden, true);
+    await pause(700);
+    state.scroll(state.bottom());
+  };
+
+  state.touch('touchstart', [image], image);
+  image.dispatchEvent(new window.Event('error'));
+  assert.equal(image.isConnected, false);
+  await arrive('触れている間');
+  assert.equal(jump.hidden, false); // まだ離していない
+  state.touch('touchend', [], image); // 画面から外れた要素に届く
+  await follows();
+
+  // 会話の外に置いた指は数えない
+  const textarea = document.querySelector('textarea');
+  state.touch('touchstart', 1);
+  state.touch('touchend', [textarea]);
+  await follows();
+  // 会話の中のもう1本は、触れ始めた要素が外れていても数える
+  await user.upload(id, 'x', { name: '次.png', type: 'image/png' });
+  signal();
+  const next = await browser.until(() => document.querySelector('.bubble img'), '次の画像');
+  await pause(700);
+  state.scroll(state.bottom());
+  state.touch('touchstart', [next], next);
+  state.touch('touchstart', [next, state.log]);
+  next.dispatchEvent(new window.Event('error'));
+  state.touch('touchend', [next]);
+  await settled();
+  await arrive('1本残っている');
+  assert.equal(jump.hidden, false);
+  state.touch('touchcancel', [], next);
+  await follows();
+});
+
 test('UT-36 操作中に大きさが変わっても引き戻さず、終わってから合わせる', async (t) => {
   const s = await openScene(t);
   for (let i = 0; i < 20; i++) await s.user.sendText(s.id, `古い${i}`);
@@ -391,7 +438,7 @@ test('UT-36 操作中に大きさが変わっても引き戻さず、終わっ�
 });
 
 test('UT-34 「未読N件へ」が必要なときだけ出て、押すと始まりへ動く', async (t) => {
-  const s = await openScene(t);
+  const s = await openScene(t, { options: MANY_POSTS });
   await s.enter();
   const { browser } = s;
   const { document } = browser;
@@ -405,7 +452,8 @@ test('UT-34 「未読N件へ」が必要なときだけ出て、押すと始ま�
     for (let i = 0; i < unreadCount; i++) await s.user.sendText(room.id, `未読${i}`);
     await s.openChannel(room.id);
     await browser.heading(name);
-    await browser.until(() => browser.bubbles().length === Math.min(50, readCount + unreadCount), '投稿');
+    // 開いている間に届いた分があると、多くなる
+    await browser.until(() => browser.bubbles().length >= Math.min(50, readCount + unreadCount), '投稿');
     await pause();
     return room;
   };
@@ -677,7 +725,7 @@ test('UT-15 続きの投稿だけをまとめ、さかのぼった後のつな�
 });
 
 test('UT-16 「ここから未読」が正しい場所に1つだけ出る', async (t) => {
-  const s = await openScene(t);
+  const s = await openScene(t, { options: MANY_POSTS });
   const { browser } = s;
   await s.enter();
   const open = async (name, fill) => {

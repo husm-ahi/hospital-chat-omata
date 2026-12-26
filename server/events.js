@@ -7,8 +7,10 @@ const MAX_BUFFERED = 256 * 1024;
 export class Events {
   #byUser = new Map(); // userId → Set<{ res, userId, tokenHash }>
 
-  constructor(sessions) {
+  // guardは、失敗しても記録だけして続ける関数(report.js)
+  constructor(sessions, guard) {
     this.sessions = sessions;
+    this.guard = guard;
   }
 
   connect(res, session) {
@@ -37,11 +39,14 @@ export class Events {
     }
   }
 
-  // セッションが無効になった接続を切り、残りに生存確認を送る
+  // セッションが無効になった接続を切り、残りに生存確認を送る。
+  // 確認できなかった接続は、切らずに次の回に任せる。
   ping() {
     for (const connection of this.#all()) {
-      if (this.sessions.check(connection.tokenHash)) this.#write(connection, ': ping\n\n');
-      else this.#end(connection);
+      this.guard('ping_failed', () => {
+        if (this.sessions.check(connection.tokenHash)) this.#write(connection, ': ping\n\n');
+        else this.#end(connection);
+      });
     }
   }
 

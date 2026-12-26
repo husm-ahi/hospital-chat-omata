@@ -1,12 +1,17 @@
 import { ConfigError, loadConfig } from './config.js';
+import { isDiskFull } from './errors.js';
 
 const STARTUP_ERRORS = {
   EADDRINUSE: (err) => `起動エラー: ポート ${err.port} は別のプログラムが使っています。PORT を変えてください。`,
   EACCES: (err) => `起動エラー: ${err.path ?? `ポート ${err.port}`} を使う権限がありません。`,
 };
 
+const DISK_FULL = '起動エラー: ディスクの空き容量が足りないため、データベースを開けません。' +
+  '空きを作ってから起動し直してください。';
+
 function fail(err) {
   if (err instanceof ConfigError) console.error(err.message);
+  else if (isDiskFull(err)) console.error(DISK_FULL);
   else console.error(STARTUP_ERRORS[err.code]?.(err) ?? err);
   process.exit(1);
 }

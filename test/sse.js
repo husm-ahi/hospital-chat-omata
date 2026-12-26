@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 
 // SSEに接続し、届いたイベントを events に溜める
-export async function openEvents(t, client) {
+export async function openEvents(t, client, query = '') {
   const abort = new AbortController();
   t.after(() => abort.abort());
-  const res = await fetch(`${client.base}/api/events`, {
+  const res = await fetch(`${client.base}/api/events${query}`, {
     headers: { Cookie: client.cookie }, signal: abort.signal,
   });
   const stream = { status: res.status, headers: res.headers, events: [], raw: '' };

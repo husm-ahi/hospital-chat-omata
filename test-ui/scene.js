@@ -2,8 +2,8 @@ import { addChannel, addUser, ADMIN_PASSWORD, loginAdmin, startApp } from '../te
 import { openBrowser } from './browser.js';
 
 // 管理者でログインした画面と、APIから動かせる相手を用意する
-export async function openScene(t, { names = ['花子'], channels = 1 } = {}) {
-  const app = await startApp(t);
+export async function openScene(t, { names = ['花子'], channels = 1, options } = {}) {
+  const app = await startApp(t, { options });
   const admin = await loginAdmin(app);
   const users = [];
   for (const [i, name] of names.entries()) users.push(await addUser(app, admin, `user${i + 1}`, name));
@@ -89,7 +89,14 @@ export function measureLog(window) {
     log.dispatchEvent(new window.Event('scroll'));
   };
   log.scrollTo = (options) => state.smooth.push(options);
-  state.touch = (type, touches = 0) => log.dispatchEvent(Object.assign(new window.Event(type), { touches: Array(touches) }));
+  // onは指が触れ始めた要素、touchesは画面に残っている指が触れ始めた要素の一覧(数なら、どれも会話の履歴)
+  state.touch = (type, touches = 0, on = log) => {
+    const targets = Array.isArray(touches) ? touches : Array(touches).fill(log);
+    const event = Object.assign(new window.Event(type, { bubbles: true }), {
+      touches: targets.map((target) => ({ target })),
+    });
+    on.dispatchEvent(event);
+  };
   return state;
 }
 

@@ -71,9 +71,17 @@ export class Storage {
     return new HttpError(413, 'file_too_large', `ファイルが大きすぎます。送れるのは1個${limit}までです。`);
   }
 
+  // これから届く大きさ。分からなければ上限とみなす。上限を超えていれば413。
+  plannedSize(req) {
+    const length = req.headers['content-length'];
+    if (length === undefined) return this.maxBytes;
+    if (Number(length) > this.maxBytes) throw this.tooLarge();
+    return Number(length);
+  }
+
   // 本文をファイルに保存し { id, size } を返す。失敗したら何も残さない。
-  async receive(req) {
-    if (Number(req.headers['content-length']) > this.maxBytes) throw this.tooLarge();
+  // 書いた量は、そのつどonWriteに伝える。
+  async receive(req, onWrite) {
     const id = crypto.randomBytes(16).toString('hex');
     const tmpPath = path.join(this.tmpDir, `${id}.part`);
     let handle;
@@ -86,6 +94,7 @@ export class Storage {
           size += chunk.length;
           if (size > this.maxBytes) throw this.tooLarge();
           await handle.appendFile(chunk);
+          onWrite(size);
         }
       } catch (err) {
         if (!req.complete && req.destroyed) throw new ClientAborted();

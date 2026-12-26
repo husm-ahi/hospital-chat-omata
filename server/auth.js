@@ -43,33 +43,41 @@ const SESSION_MAX_AGE = 7 * 24 * HOUR;
 const SESSION_IDLE = 12 * HOUR;
 const TOUCH_INTERVAL = 5 * MINUTE;
 
-const hashToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
+export const hashToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
 
 export const sessionCookie = (token) =>
   `sid=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MAX_AGE / 1000}`;
 export const clearedCookie = 'sid=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0';
 
-export function readToken(req) {
+export function readCookie(req, wanted) {
   for (const part of (req.headers.cookie ?? '').split(';')) {
     const [name, value] = part.trim().split('=');
-    if (name === 'sid' && value) return value;
+    if (name === wanted && value) return value;
   }
   return null;
 }
 
+export const readToken = (req) => readCookie(req, 'sid');
+
 export class Sessions {
-  constructor(db, now) {
+  // guardは、失敗しても記録だけして続ける関数(report.js)
+  constructor(db, now, guard) {
     this.db = db;
     this.now = now;
+    this.guard = guard;
   }
 
-  create(userId) {
+  // 新しいセッションを作る。previousHashを渡すと、そのセッションを同時に終わらせる。
+  create(userId, previousHash = null) {
     const token = crypto.randomBytes(32).toString('base64url');
     const now = this.now();
-    this.db.run(
-      'INSERT INTO sessions (token_hash, user_id, created_at, last_seen_at) VALUES (?, ?, ?, ?)',
-      hashToken(token), userId, now, now,
-    );
+    this.db.tx(() => {
+      if (previousHash !== null) this.remove(previousHash);
+      this.db.run(
+        'INSERT INTO sessions (token_hash, user_id, created_at, last_seen_at) VALUES (?, ?, ?, ?)',
+        hashToken(token), userId, now, now,
+      );
+    });
     return token;
   }
 
@@ -94,7 +102,10 @@ export class Sessions {
       return null;
     }
     if (now - row.last_seen_at >= TOUCH_INTERVAL) {
-      this.db.run('UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?', now, tokenHash);
+      // 記録できなくても(ディスクが満杯など)、ログインは有効なままにする
+      this.guard('session_touch_failed', () => {
+        this.db.run('UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?', now, tokenHash);
+      });
     }
     return {
       tokenHash,
@@ -128,13 +139,20 @@ const MAX_FAILURES = 10;
 const LOCK_TIME = MINUTE;
 const FORGET_AFTER = 10 * MINUTE;
 
-const tooMany = (seconds) => new HttpError(
-  429, 'too_many_attempts',
-  `失敗が続いたため、一時的に止めています。${seconds}秒ほど待ってからもう一度お試しください。`,
-  { 'Retry-After': String(seconds) },
+// 数える枠。互いに影響しないので、他人が失敗を重ねても、いつもの端末と本人の操作は止まらない。
+export const byLoginId = (loginId) => ({
+  key: `id:${loginId}`,
+  message: (n) => `失敗が続いたため、このIDのログインを一時的に止めています。${n}秒ほど待つか、いつも使っている端末からお試しください。`,
+});
+const ownMessage = (n) => `失敗が続いたため、一時的に止めています。${n}秒ほど待ってからもう一度お試しください。`;
+export const byDevice = (userId, nonce) => ({ key: `device:${userId}:${nonce}`, message: ownMessage });
+export const bySelf = (userId) => ({ key: `self:${userId}`, message: ownMessage });
+
+const tooMany = (bucket, seconds) => new HttpError(
+  429, 'too_many_attempts', bucket.message(seconds), { 'Retry-After': String(seconds) },
 );
 
-// ログインIDごとに連続した失敗を数える。確認中の試行も数に入れ、
+// 枠ごとに連続した失敗を数える。確認中の試行も数に入れ、
 // 同時に大量に送って制限をすり抜けることを防ぐ。
 export class LoginLimiter {
   #entries = new Map();
@@ -144,33 +162,33 @@ export class LoginLimiter {
   }
 
   // verifyを実行して結果(true/false)を返す。制限中は429を投げる。
-  async attempt(loginId, verify) {
-    const key = loginId.slice(0, 64);
+  // verifyが例外で終わったとき(混雑や切断)は、失敗に数えない。
+  async attempt(bucket, verify) {
+    const { key } = bucket;
     const now = this.now();
     let entry = this.#entries.get(key);
     if (!entry || (!entry.checking && this.#isStale(entry, now))) {
       entry = { failures: 0, checking: 0, lockedUntil: 0, lastFailure: now };
       this.#entries.set(key, entry);
     }
-    if (entry.lockedUntil > now) throw tooMany(Math.ceil((entry.lockedUntil - now) / 1000));
-    if (entry.failures + entry.checking >= MAX_FAILURES) throw tooMany(1);
+    if (entry.lockedUntil > now) throw tooMany(bucket, Math.ceil((entry.lockedUntil - now) / 1000));
+    if (entry.failures + entry.checking >= MAX_FAILURES) throw tooMany(bucket, 1);
 
     entry.checking++;
-    let ok = false;
     try {
-      ok = await verify();
-    } finally {
-      entry.checking--;
+      const ok = await verify();
       if (ok) {
         entry.failures = 0;
-        if (!entry.checking) this.#entries.delete(key);
       } else {
         entry.failures++;
         entry.lastFailure = this.now();
         if (entry.failures >= MAX_FAILURES) entry.lockedUntil = entry.lastFailure + LOCK_TIME;
       }
+      return ok;
+    } finally {
+      entry.checking--;
+      if (!entry.checking && !entry.failures) this.#entries.delete(key);
     }
-    return ok;
   }
 
   cleanup() {

@@ -1,7 +1,13 @@
 import { removeInitialPassword } from '../admin-setup.js';
-import { clearedCookie, hashPassword, readToken, sessionCookie, verifyPassword } from '../auth.js';
+import {
+  byDevice, byLoginId, bySelf, clearedCookie, hashToken, readToken, sessionCookie,
+} from '../auth.js';
+import { deviceCookie, findMark } from '../device.js';
 import { HttpError, unauthorized } from '../errors.js';
-import { parseDisplayName, parseLoginId, parseNewPassword, requireString } from '../validate.js';
+import { requireSameUser } from '../http.js';
+import {
+  isTooLongPassword, LOGIN_ID_RE, parseDisplayName, parseLoginId, parseNewPassword, requireString,
+} from '../validate.js';
 
 const MAX_PENDING = 500;
 
@@ -11,7 +17,19 @@ const STATUS_ERRORS = {
   disabled: ['account_disabled', 'このアカウントは停止されています。管理者に連絡してください。'],
 };
 
-export default function authRoutes(router, { config, db, now, sessions, limiter, events }) {
+const invalidCredentials = () =>
+  new HttpError(401, 'invalid_credentials', 'IDまたはパスワードが違います。');
+const wrongPassword = () => new HttpError(403, 'wrong_password', '現在のパスワードが違います。');
+
+export default function authRoutes(router, {
+  config, db, now, sessions, limiter, events, turns, passwords,
+}) {
+  // パスワードの計算は重いので、必ず順番待ちを通す。待つ間に切れた相手の分は計算しない。
+  const hash = (c, password, first = false) =>
+    turns.run(() => passwords.hash(password), { first, isGone: () => c.res.destroyed });
+  const verify = (c, password, stored, first) =>
+    turns.run(() => passwords.verify(password, stored), { first, isGone: () => c.res.destroyed });
+
   const findByLoginId = (loginId) =>
     db.get('SELECT id, status, password_hash FROM users WHERE login_id = ?', loginId);
 
@@ -35,7 +53,7 @@ export default function authRoutes(router, { config, db, now, sessions, limiter,
     const password = parseNewPassword(input.password);
 
     checkRegistrable(loginId);
-    const hash = await hashPassword(password);
+    const passwordHash = await hash(c, password);
     db.tx(() => {
       // ハッシュを計算している間に、同じIDの申請が入ったかもしれない
       const rejected = checkRegistrable(loginId);
@@ -44,13 +62,13 @@ export default function authRoutes(router, { config, db, now, sessions, limiter,
           `UPDATE users SET display_name = ?, password_hash = ?, status = 'pending',
                   created_at = ?, decided_at = NULL, decided_by = NULL
             WHERE id = ? AND status = 'rejected'`,
-          displayName, hash, now(), rejected.id,
+          displayName, passwordHash, now(), rejected.id,
         );
       } else {
         db.run(
           `INSERT INTO users (login_id, display_name, password_hash, role, status, created_at)
            VALUES (?, ?, ?, 'user', 'pending', ?)`,
-          loginId, displayName, hash, now(),
+          loginId, displayName, passwordHash, now(),
         );
       }
     });
@@ -59,11 +77,18 @@ export default function authRoutes(router, { config, db, now, sessions, limiter,
 
   router.add('POST', '/api/login', 'none', async (c) => {
     const input = await c.json();
-    const loginId = requireString(input.loginId, 'ID').toLowerCase();
+    const givenId = requireString(input.loginId, 'ID');
     const password = requireString(input.password, 'パスワード');
+    // 登録できない形のIDとパスワードは、計算するまでもなく違う
+    if (!LOGIN_ID_RE.test(givenId) || isTooLongPassword(password)) throw invalidCredentials();
+    const loginId = givenId.toLowerCase();
 
     const found = findByLoginId(loginId);
-    const ok = await limiter.attempt(loginId, () => verifyPassword(password, found?.password_hash));
+    const mark = found ? findMark(c.req, found) : null;
+    const bucket = mark === null ? byLoginId(loginId) : byDevice(found.id, mark);
+    const ok = await limiter.attempt(
+      bucket, () => verify(c, password, found?.password_hash, mark !== null),
+    );
     // 照合している間に停止やパスワード変更があったかもしれないので、読み直した値で決める
     const user = ok
       ? db.get(
@@ -72,49 +97,66 @@ export default function authRoutes(router, { config, db, now, sessions, limiter,
         found.id, found.password_hash,
       )
       : undefined;
-    if (!user) throw new HttpError(401, 'invalid_credentials', 'IDまたはパスワードが違います。');
+    if (!user) throw invalidCredentials();
 
     const { status, ...me } = user;
     if (status !== 'approved') throw new HttpError(403, ...STATUS_ERRORS[status]);
-    const token = sessions.create(me.id);
-    return { status: 200, body: { user: me }, headers: { 'Set-Cookie': sessionCookie(token) } };
+    // 同じブラウザに残っていた前のセッションを終わらせ、その画面にも気付かせる
+    const previous = readToken(c.req);
+    const previousHash = previous && hashToken(previous);
+    const token = sessions.create(me.id, previousHash);
+    if (previousHash) events.closeSession(previousHash);
+    return {
+      status: 200,
+      body: { user: me },
+      headers: { 'Set-Cookie': [sessionCookie(token), deviceCookie(c.req, found, mark)] },
+    };
   });
 
   router.add('POST', '/api/logout', 'none', (c) => {
     const session = readToken(c.req) ? sessions.fromRequest(c.req) : null;
     if (session) {
+      requireSameUser(c.req.headers['x-user-id'], session.user);
       sessions.remove(session.tokenHash);
       events.closeSession(session.tokenHash);
     }
     return { status: 204, headers: { 'Set-Cookie': clearedCookie } };
   });
 
-  router.add('GET', '/api/me', 'user', (c) => ({
-    status: 200,
-    body: { user: c.user, maxUploadBytes: config.maxUploadBytes },
-  }));
+  router.add('GET', '/api/me', 'user', (c) => {
+    // 1.0のときからログインしている人にも、ログインし直さずに印を渡す
+    const user = db.get('SELECT id, password_hash FROM users WHERE id = ?', c.user.id);
+    return {
+      status: 200,
+      body: { user: c.user, maxUploadBytes: config.maxUploadBytes },
+      headers: findMark(c.req, user) === null ? { 'Set-Cookie': deviceCookie(c.req, user) } : {},
+    };
+  });
 
   router.add('POST', '/api/me/password', 'user', async (c) => {
     const input = await c.json();
     const current = requireString(input.currentPassword, '現在のパスワード');
     const next = parseNewPassword(input.newPassword);
+    if (isTooLongPassword(current)) throw wrongPassword();
 
     const { password_hash: stored } = db.get('SELECT password_hash FROM users WHERE id = ?', c.user.id);
-    if (!(await limiter.attempt(c.user.loginId, () => verifyPassword(current, stored)))) {
-      throw new HttpError(403, 'wrong_password', '現在のパスワードが違います。');
+    if (!(await limiter.attempt(bySelf(c.user.id), () => verify(c, current, stored, true)))) {
+      throw wrongPassword();
     }
-    const hash = await hashPassword(next);
+    const passwordHash = await hash(c, next, true);
     c.reauthorize();
     db.tx(() => {
       const { changes } = db.run(
         'UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?',
-        hash, c.user.id, stored,
+        passwordHash, c.user.id, stored,
       );
       if (!changes) throw unauthorized(); // 同時に別の端末でも変更された
       sessions.removeAll(c.user.id, c.session.tokenHash);
     });
     events.closeUser(c.user.id, c.session.tokenHash);
     if (c.user.role === 'admin') removeInitialPassword(config.dataDir);
-    return { status: 204 };
+    // 前の印はもう使えないので、この端末に新しい印を渡す
+    const user = { id: c.user.id, password_hash: passwordHash };
+    return { status: 204, headers: { 'Set-Cookie': deviceCookie(c.req, user) } };
   });
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  addChannel, addUser, ADMIN_PASSWORD, count, loginAdmin, PASSWORD, startApp, waitFor,
+  addChannel, addUser, ADMIN_PASSWORD, count, loginAdmin, MANY_POSTS, PASSWORD, startApp, waitFor,
 } from '../test/helpers.js';
 import { openBrowser } from './browser.js';
 
@@ -366,7 +366,7 @@ test('AT-54 別の人がログインしたら、前の人の書きかけは見�
 });
 
 test('AT-31 合図を受けると開いている画面が追いつき、重複しない', async (t) => {
-  const app = await startApp(t);
+  const app = await startApp(t, { options: MANY_POSTS });
   const admin = await loginAdmin(app);
   const user = await addUser(app, admin, 'hanako', '花子');
   const channel = await addChannel(admin, [user], '連絡');
